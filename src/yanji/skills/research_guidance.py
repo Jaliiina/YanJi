@@ -2,7 +2,7 @@
 
 GUIDANCE = """
 新增研究能力优先用于需要协变量、批量或多表的任务。上面的连续关联工具只适用于未调整关联；需要校正时不能用它们替代以下方法。
-join_tables: dataset_id/right_dataset_id为两份表，left_key/right_key为明确的一对一标识；metadata可用登记索引，普通表不能用自动行号猜测对应。
+join_tables: dataset_id/right_dataset_id为两份metadata/table；left_key/right_key仅填真实列名，或省略以使用登记索引（索引名可能是序号/编号）；禁止编造sample_id。usable对齐时两侧key必须为null，执行时按sample_alignment.rule规范化。taxonomy/functional不能走join_tables，改用custom_analysis按同一rule对齐列名与样本索引。
 baseline_table: dataset_id、fields、group_by/group_values、baseline_categorical，报告原始缺失分母和未调整检验。需要调整基线p时请明确用通用程序建模，不能把未调整p称为调整后。
 partial_correlation/adjusted_regression: metadata_id指定协变量来源；dataset_id指定暴露，outcome_dataset_id指定结局，为空则用样本表。predictors/outcomes为真实字段/特征列表，矩阵一侧不选列表代表全部特征。
 covariates真实协变量；categorical_covariates是其中按类别编码的列，references可指定参考水平。不存在的协变量不能跳过。需要独立观测时程序会请用户确认，不能擅自确认。

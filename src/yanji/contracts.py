@@ -305,6 +305,10 @@ class ReportUpdate(StrictModel):
     expected_revision: int
 
 
+class ReportPolishRequest(StrictModel):
+    expected_revision: int = Field(ge=1)
+
+
 class DatasetVersion(BaseModel):
     id: str
     project_id: str

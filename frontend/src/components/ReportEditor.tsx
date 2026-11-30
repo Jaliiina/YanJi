@@ -43,6 +43,7 @@ export function ReportEditor({
     ),
     [edited, setEdited] = useState(false),
     [saving, setSaving] = useState(false),
+    [polishing, setPolishing] = useState(false),
     [editMode, setEditMode] = useState(false);
   const [draft, setDraft] = useState<{
       section: string;
@@ -95,7 +96,7 @@ export function ReportEditor({
       <div className="report-toolbar">
         <select
           value={report.id}
-          disabled={!!drafting || saving}
+          disabled={!!drafting || saving || polishing}
           onChange={(e) => {
             if (edited && !confirm("切换会放弃未保存修改，继续吗？")) return;
             setReport(reports.find((r) => r.id === e.target.value)!);
@@ -109,7 +110,11 @@ export function ReportEditor({
             </option>
           ))}
         </select>
-        <button className="secondary" onClick={() => setEditMode((x) => !x)}>
+        <button
+          className="secondary"
+          disabled={polishing}
+          onClick={() => setEditMode((x) => !x)}
+        >
           {editMode ? "阅读模式" : "编辑报告"}
         </button>
         {editMode && (
@@ -164,14 +169,40 @@ export function ReportEditor({
             {t}
           </a>
         ))}
+        <button
+          className="secondary"
+          disabled={polishing || saving || edited || !!drafting || editMode}
+          onClick={async () => {
+            setPolishing(true);
+            try {
+              const updated = await post<Report>(
+                `/projects/${pid}/reports/${report.id}/polish`,
+                { expected_revision: report.revision },
+              );
+              setReport({ ...updated, stale });
+              await onSave();
+            } catch (error) {
+              onError((error as Error).message);
+            } finally {
+              setPolishing(false);
+            }
+          }}
+        >
+          {polishing ? "正在润色…" : "润色报告"}
+        </button>
         <span className="badge">
-          {report.ai_status === "assisted" ? "已整理结果" : "计算结果草稿"}
+          {report.ai_status === "assisted" ? "写作整理已完成" : "计算结果草稿"}
         </span>
       </div>
+      {report.ai_warning && (
+        <p className="muted" role="status">
+          {report.ai_warning}
+        </p>
+      )}
       <LiteraturePanel
         pid={pid}
         report={report}
-        disabled={edited}
+        disabled={edited || polishing}
         onUpdate={(r) => {
           setReport({ ...r, stale: report.stale });
           void onSave();
@@ -232,7 +263,7 @@ export function ReportEditor({
                 <div className="section-writing-actions">
                   <button
                     className="text-button"
-                    disabled={edited || !!drafting}
+                    disabled={edited || !!drafting || polishing}
                     onClick={async () => {
                       setDrafting(s.id);
                       try {

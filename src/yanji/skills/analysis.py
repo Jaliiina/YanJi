@@ -564,6 +564,7 @@ def prepare_cohort(ctx):
             "included": len(prepared.frame),
             "counts": counts,
             "operations": prepared.operations,
+            "sample_alignment": prepared.alignment,
         },
         [ctx.evidence("cohort", summary, {"counts": counts, "operations": prepared.operations})],
     )
@@ -593,7 +594,7 @@ def group_feature_summary(ctx):
         table["rank"] = np.arange(1, len(table) + 1)
         rows.append(table)
         top = table.head(ctx.params.top_n)
-        tops[str(name)] = top.reset_index().to_dict("records")
+        tops[str(name)] = top.reset_index(names="index").to_dict("records")
         view = top.sort_values("mean_abundance")
         fig, ax = plt.subplots(figsize=(9, max(4, len(view) * 0.32)))
         ax.barh(range(len(view)), view.mean_abundance, color=ctx.colors[i % len(ctx.colors)])

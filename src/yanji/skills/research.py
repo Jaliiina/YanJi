@@ -73,7 +73,7 @@ def frame_for(ctx, identity=None, fallback=None):
             else load_frame(d)
         )
         return cleaned(f), False
-    f = load_frame(d)
+    f = ctx.prepared.frames[d["id"]].copy() if ctx.prepared is not None else load_frame(d)
     if d["data_type"] == "taxonomy":
         if d["source"] == "metaphlan":
             f = Context._rank_frame(ctx, f)
@@ -448,6 +448,7 @@ def associations(ctx, kind):
 
 
 def join_tables(ctx):
+    from ..sample_alignment import align_join_indices, resolve_join_key
     from .analysis import result
 
     p = ctx.params
@@ -456,6 +457,8 @@ def join_tables(ctx):
     if left_d["id"] == right_d["id"]:
         raise DataError("请选两份不同的表。")
     left, right = cleaned(load_frame(left_d)), cleaned(load_frame(right_d))
+    left_key = resolve_join_key(left, left_d, p.left_key)
+    right_key = resolve_join_key(right, right_d, p.right_key)
 
     def keyed(frame, d, key):
         if key:
@@ -466,13 +469,16 @@ def join_tables(ctx):
                 raise DataError("连接标识存在空值，不能猜测对应关系。")
             frame = frame.drop(columns=[key]).copy()
             frame.index = index.astype(str).str.strip()
-        elif d["data_type"] == "table":
+        elif d["data_type"] == "table" and (
+            frame.index.name is None or str(frame.index.name) == "行号"
+        ):
             raise DataError("普通表请指定连接列，不能把自动行号当作样本标识。")
         if not frame.index.is_unique or (frame.index.astype(str).str.strip() == "").any():
             raise DataError("连接标识必须非空且唯一；暂不支持多对多连接。")
         return frame
 
-    left, right = keyed(left, left_d, p.left_key), keyed(right, right_d, p.right_key)
+    left, right = keyed(left, left_d, left_key), keyed(right, right_d, right_key)
+    left, right, alignment = align_join_indices(left, right)
     joined = left.join(right, how=p.join_how, rsuffix="_right", sort=False, validate="one_to_one")
     if joined.empty:
         raise DataError("两份表没有匹配记录。")
@@ -487,13 +493,25 @@ def join_tables(ctx):
     ]
     ctx.table(joined, "joined", "按明确标识合并的数据")
     ctx.table(audit, "join_audit", "连接匹配与未匹配记录")
-    summary = f"一对一{p.join_how}连接得到 {len(joined)} 条记录；匹配 {int(audit.status.eq('matched').sum())} 条。"
+    matched = int(audit.status.eq("matched").sum())
+    if alignment:
+        summary = (
+            f"按样本主键对齐后一对一{p.join_how}连接得到 {len(joined)} 条记录；匹配 {matched} 条。"
+        )
+        method = f"按 {alignment['rule']} 规范化标识后一对一连接，不自动合并重复标识，不填补缺失。"
+    else:
+        summary = f"一对一{p.join_how}连接得到 {len(joined)} 条记录；匹配 {matched} 条。"
+        method = "明确标识一对一连接，不自动合并重复标识，不填补缺失。"
     return result(
         ctx,
         "join_tables",
         summary,
-        "明确标识一对一连接，不自动合并重复标识，不填补缺失。",
-        {"rows": len(joined), "matched": int(audit.status.eq("matched").sum())},
+        method,
+        {
+            "rows": len(joined),
+            "matched": matched,
+            "sample_key_aligned": bool(alignment),
+        },
         [ctx.evidence("join", summary, {"rows": len(joined)})],
     )
 
@@ -662,8 +680,15 @@ def validate_parameters(step, datasets, study):
         warnings=[],
     )
     if step.skill == "join_tables":
-        dataset(ctx, p.dataset_id)
-        dataset(ctx, p.right_dataset_id)
+        from ..sample_alignment import resolve_join_key
+
+        left_d = dataset(ctx, p.dataset_id)
+        right_d = dataset(ctx, p.right_dataset_id)
+        if left_d["id"] == right_d["id"]:
+            raise DataError("请选两份不同的表。")
+        left, right = load_frame(left_d), load_frame(right_d)
+        resolve_join_key(left, left_d, p.left_key)
+        resolve_join_key(right, right_d, p.right_key)
         return
     if "data" in step.inputs:
         if step.skill != "baseline_table" and (

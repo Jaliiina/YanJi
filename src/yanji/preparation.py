@@ -9,9 +9,10 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from .data import DataError, load_frame
+from .data import DataError
+from .sample_alignment import load_analysis_frames
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 
 @dataclass
@@ -20,6 +21,8 @@ class Prepared:
     membership: pd.DataFrame
     group_column: str | None
     operations: list[dict]
+    alignment: list[dict]
+    frames: dict
 
 
 def prepare(datasets, operations, study=None):
@@ -31,14 +34,23 @@ def prepare(datasets, operations, study=None):
     dataset = next((d for d in datasets if d["id"] in ids), None)
     if not dataset or dataset["data_type"] not in {"metadata", "table"}:
         raise DataError("数据准备必须绑定本次所选的一份样本表或普通表。")
-    original = load_frame(dataset).copy()
+    frames, alignment = load_analysis_frames(datasets)
+    original = frames[dataset["id"]]
     if not original.index.is_unique:
         raise DataError("样本编号重复，不能建立可复现的分析队列。")
     excluded = set((study or {}).get("excluded_samples") or [])
+    for row in alignment:
+        excluded.update(
+            row["mapping"][value] for value in list(excluded) if value in row["mapping"]
+        )
     eligible = ~original.index.isin(excluded)
     # An abundance analysis derives thresholds on samples actually represented in
     # every selected matrix; unmatched records are reported, never imputed.
-    matrices = [set(d["samples"]) for d in datasets if d["data_type"] in {"taxonomy", "functional"}]
+    matrices = [
+        set(frames[d["id"]].columns)
+        for d in datasets
+        if d["data_type"] in {"taxonomy", "functional"}
+    ]
     if matrices:
         matched = set.intersection(*matrices)
         eligible &= original.index.isin(matched)
@@ -166,7 +178,7 @@ def prepare(datasets, operations, study=None):
             membership = membership.reindex(list(membership.index) + missing_metadata)
             membership.loc[missing_metadata, "status"] = "缺少样本信息"
     membership["included"] = membership.index.isin(frame.index)
-    return Prepared(frame, membership, group_column, audit)
+    return Prepared(frame, membership, group_column, audit, alignment, frames)
 
 
 def compile_cohorts(plan):
@@ -200,6 +212,7 @@ def preview(plan, datasets, study):
             rows.append(
                 {
                     "step_id": step.id,
+                    "sample_alignment": prepared.alignment,
                     "operations": prepared.operations,
                     "included": len(prepared.frame),
                     "excluded": int((~prepared.membership.included).sum()),

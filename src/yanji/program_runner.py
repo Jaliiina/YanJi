@@ -152,8 +152,10 @@ def finish(summary, metrics=None, warnings=None):
 code = (root / "program.py").read_text()
 # OS sandbox is the security boundary. This namespace is an ergonomic computation API.
 namespace = {
+    "__name__": "__main__",
     "tables": tables,
     "results": results,
+    "input_namespaces": {"tables": tables, "results": results},
     "pd": pd,
     "np": np,
     "plt": plt,

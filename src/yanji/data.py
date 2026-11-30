@@ -46,6 +46,7 @@ def project_dir(project_id):
 
 
 SAMPLE_COLUMNS = {
+    "sample_key",
     "sample_id",
     "sampleid",
     "sample",
@@ -434,7 +435,11 @@ def load_frame(dataset):
         and hashlib.sha256(path.read_bytes()).hexdigest() != dataset["content_sha256"]
     ):
         raise DataError("标准化数据校验失败，请重新导入；系统不会继续使用被改变的数据文件。")
-    return pd.read_json(path, orient="split", compression="gzip", dtype=False, convert_axes=False)
+    frame = pd.read_json(path, orient="split", compression="gzip", dtype=False, convert_axes=False)
+    # split JSON may drop the index name; restore the registered sample-id label.
+    if frame.index.name is None and dataset.get("identifier_column"):
+        frame.index.name = dataset["identifier_column"]
+    return frame
 
 
 def active(project_id):

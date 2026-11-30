@@ -166,7 +166,7 @@ class Context:
 
     def matrix(self, kind="taxonomy", stratified=False):
         d = self.find(kind, stratified)
-        f = load_frame(d)
+        f = self.prepared.frames[d["id"]].copy() if self.prepared is not None else load_frame(d)
         if kind == "taxonomy" and d["source"] == "metaphlan":
             f = self._rank_frame(f)
         elif kind == "taxonomy" and self.params.rank != "species":

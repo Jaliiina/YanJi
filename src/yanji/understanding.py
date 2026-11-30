@@ -29,7 +29,7 @@ def describe(dataset):
                 role, meaning = "categorical", name
             elif key in {"subjectid", "participantid", "patientid", "受试者编号"}:
                 role, meaning = "subject", "受试者编号"
-            elif key in {"id", "sampleid", "样本编号", "编号", "f号", "recordid"}:
+            elif key in {"id", "sampleid", "样本编号", "编号", "序号", "f号", "recordid"}:
                 role, meaning = "identifier", name
             item = {
                 "name": name,

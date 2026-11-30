@@ -224,6 +224,31 @@ def run_one(run):
     run_id = run["id"]
     directory = runtime_root() / "projects" / run["project_id"] / "runs" / run_id
     directory.mkdir(parents=True, exist_ok=True)
+    if run.get("repair_requested"):
+        run = db.update(run_id, graph_repair_attempts=run.get("graph_repair_attempts", 0) + 1)
+        event(run_id, "graph_repair_started", "正在检查并修复步骤间的数据依赖。")
+        try:
+            from .graph_repair import repair_graph
+
+            run = repair_graph(run)
+        except Exception as exc:
+            cancelled = db.get(run_id, "run").get("cancel_requested")
+            detail = str(exc)[:4000]
+            db.update(
+                run_id,
+                status="cancelled" if cancelled else "failed",
+                repair_error=detail,
+                error=detail,
+                failures=run.get("repair_failures", []),
+            )
+            event(
+                run_id,
+                "graph_repair_failed",
+                "链路修复未完成，原方案和已完成结果保留。",
+                detail=detail,
+            )
+            return
+        event(run_id, "graph_repaired", "数据依赖已修复，继续执行受影响的步骤。")
     completed = list(run.get("results", []))
     steps = run["plan"]["steps"]
     event(run_id, "started", "开始执行已确认方案。")
@@ -328,6 +353,38 @@ def run_one(run):
         "failed" if failures else "completed",
         "待修复步骤已记录，其他可执行步骤已完成。" if failures else "分析和报告已完成。",
     )
+    # Input/schema failures cannot be fixed solely inside the consumer's code.
+    # Escalate once to graph repair; manual retries can request a later repair.
+    structural = any(
+        step["skill"] == "custom_analysis"
+        and step.get("inputs")
+        and any(
+            failure["step_id"] == step["id"]
+            and any(
+                word in failure["detail"]
+                for word in ("KeyError", "IndexError", "未绑定", "没有已绑定输入")
+            )
+            for failure in failures
+        )
+        for step in steps
+    )
+    latest = db.get(run_id, "run")
+    if (
+        structural
+        and not latest.get("graph_repair_attempts")
+        and not STOP
+        and not latest.get("cancel_requested")
+    ):
+        from .graph_repair import retain_results
+
+        pending = db.update(
+            run_id,
+            status="running",
+            repair_requested=True,
+            repair_failures=failures,
+            results=retain_results(run["plan"], run["plan"], completed),
+        )
+        run_one(pending)
 
 
 def recover():

@@ -92,7 +92,7 @@ export function AnalysisPage({
             {detail.synthetic && <p>合成示例，不能作为真实研究结果。</p>}
           </details>
           <div className="run-summary">
-            <h2>{currentRun.plan.objective}</h2>
+            <h2>{currentRun.plan.objective.split("\n")[0]}</h2>
             <div className="progress">
               <i style={{ width: currentRun.progress + "%" }} />
             </div>
@@ -175,37 +175,19 @@ export function AnalysisPage({
                       className="primary"
                       disabled={!!busy}
                       onClick={() =>
-                        void plan(
-                          "agent",
-                          `${currentRun.plan.objective}\n方案调整：${revision || "根据原研究目标重新设计未完成环节，检查数据关系和结果传递，保留可以复用的计算。"}\n上次未完成步骤：${currentRun.plan.steps
-                            .filter(
-                              (s) =>
-                                !currentRun.results.some(
-                                  (r) =>
-                                    r.step_id === s.id &&
-                                    r.status === "success",
-                                ),
-                            )
-                            .map(
-                              (s) =>
-                                `${names[s.skill]}：${s.program?.method || s.reason || ""}`,
-                            )
-                            .join("；")}`,
-                          defaults,
-                          undefined,
-                          Object.values(
-                            (
-                              currentRun.snapshot as {
-                                datasets: Record<string, string>;
-                              }
-                            ).datasets,
-                          ),
-                          (
-                            currentRun.snapshot as {
-                              study: WorkspacePageProps["detail"]["study"];
-                            }
-                          ).study,
-                        )
+                        void action("revise-plan", async () => {
+                          await post(
+                            `/projects/${selected}/plans/${currentRun.plan_id}/revise`,
+                            {
+                              message:
+                                revision.trim() ||
+                                "保留原研究目标，修正未完成步骤的数据关系和计算实现，不改变已确认的比较对象与方法。",
+                            },
+                          );
+                          await refresh();
+                          setRunId(null);
+                          setTab("overview");
+                        })
                       }
                     >
                       生成调整方案

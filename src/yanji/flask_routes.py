@@ -20,6 +20,7 @@ from .contracts import (
     MappingUpdate,
     MeaningRequest,
     ProjectCreate,
+    ReportPolishRequest,
     ReportUpdate,
     RunConfirm,
     SkillResult,
@@ -335,6 +336,7 @@ def confirm_run(pid: str, body: RunConfirm):
     if plan.get("origin") == "model" and plan.get("planner_version") not in {
         "4.0",
         "5.0",
+        "6.0",
     }:
         raise HTTPException(409, "该方案由旧版规划器生成，请根据当前项目重新生成方案。")
     try:
@@ -414,6 +416,8 @@ def retry_run(pid: str, rid: str):
         raise HTTPException(409, "数据版本已变化，请重新确认方案。")
     import hashlib
 
+    from .graph_repair import needs_graph_repair
+
     successful = []
     by_step = {result["step_id"]: result for result in r.get("results", [])}
     retained = set()
@@ -425,6 +429,11 @@ def retry_run(pid: str, rid: str):
             or not set(step.get("depends_on", [])).issubset(retained)
         ):
             continue
+        if step["skill"] == "custom_analysis" and result.get("version"):
+            from .adaptive import VERSION
+
+            if result["version"] != VERSION:
+                continue
         artifacts = result.get("artifacts", [])
         if not all(
             (runtime_root() / a["storage"]).resolve().is_relative_to(runtime_root())
@@ -440,6 +449,9 @@ def retry_run(pid: str, rid: str):
         rid,
         status="queued",
         results=successful,
+        repair_requested=needs_graph_repair(r),
+        repair_failures=r.get("failures", []),
+        repair_error=None,
         failures=[],
         cancel_requested=False,
         error=None,
@@ -519,6 +531,36 @@ def edit_report(pid: str, report_id: str):
             **row.data,
             "title": body.title,
             "sections": [s.model_dump() for s in body.sections],
+            "revision": body.expected_revision + 1,
+        }
+        session.flush()
+        return db.serialize(row)
+
+
+@bp.post("/api/v1/projects/<pid>/reports/<report_id>/polish")
+def polish_report(pid, report_id):
+    from .reports import model_json, polish
+
+    body = ReportPolishRequest.model_validate(request.get_json(silent=True) or {})
+    report = belongs(report_id, pid, "report")
+    if report["revision"] != body.expected_revision:
+        raise HTTPException(409, "报告已更新，请刷新后重试。")
+    run = belongs(report["run_id"], pid, "run")
+    sections, status, warning = polish(
+        run["plan"]["objective"], report["sections"], report["evidence"], run["results"], model_json
+    )
+    if status != "assisted":
+        raise data.DataError(warning)
+    with db.session() as session:
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        row = session.get(db.Record, report_id)
+        if row.data["revision"] != body.expected_revision:
+            raise HTTPException(409, "报告已更新，请刷新后重试。")
+        row.data = {
+            **row.data,
+            "sections": sections,
+            "ai_status": status,
+            "ai_warning": "",
             "revision": body.expected_revision + 1,
         }
         session.flush()

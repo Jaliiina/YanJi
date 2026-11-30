@@ -23,6 +23,7 @@ def example_hashes():
 def describe(project_id, datasets=None):
     datasets = datasets if datasets is not None else active(project_id)
     fields = []
+    matched_metadata = 0
     metadata = next((d for d in datasets if d["data_type"] == "metadata"), None)
     reference = next((d for d in datasets if d["data_type"] == "taxonomy"), None)
     if reference is None:
@@ -33,7 +34,13 @@ def describe(project_id, datasets=None):
         meanings = {f["name"]: f for f in field_profile(metadata)["fields"]}
         frame = load_frame(metadata)
         if reference:
-            frame = frame.loc[frame.index.intersection(reference["samples"])]
+            from .sample_alignment import align_join_indices
+
+            frame, reference_frame, _ = align_join_indices(
+                frame, pd.DataFrame(index=reference["samples"])
+            )
+            frame = frame.loc[frame.index.intersection(reference_frame.index)]
+            matched_metadata = len(frame)
         for name in frame:
             text = frame[name].astype(str).str.strip().replace("", np.nan)
             numeric = pd.to_numeric(text, errors="coerce").replace([np.inf, -np.inf], np.nan)
@@ -74,7 +81,5 @@ def describe(project_id, datasets=None):
             for d in datasets
         ],
         "reference_samples": len(reference["samples"]) if reference else 0,
-        "matched_metadata": len(set(reference["samples"]) & set(metadata["samples"]))
-        if reference and metadata
-        else 0,
+        "matched_metadata": matched_metadata,
     }

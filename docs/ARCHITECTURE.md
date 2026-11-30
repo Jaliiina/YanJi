@@ -7,7 +7,7 @@ React 工作区
     │ OpenAPI / JSON / SSE
 Flask Blueprint 路由与 Pydantic 请求校验
     ├── 不可变数据导入与映射
-    ├── Agent 结构化规划与前置检查
+    ├── 多智能体编排规划与前置检查（见 AGENTS.md）
     ├── 报告编辑与导出
     └── SQLite 持久化队列
                     │ 单 worker、原子领取、进程锁
@@ -60,6 +60,10 @@ writing_support.py 提供通用和 ai-localbase 两类文献 API 适配；固定
 ## 动态数据准备（规划器 3.0）
 
 Step.cohort_from 与 SkillParams.preparation 把队列变换纳入执行契约。preparation.py 的编译、解释、预览与目标检查贯穿生成、回答问题、确认和后台执行；源数据与项目默认分组不被改写。模型生成的旧版 2.0 方案需要重新规划。准备参数及解释器版本进入缓存键，原始版本和审计表进入结果证据。详见 DYNAMIC_ANALYSIS.md。
+
+## 多智能体编排（规划器 6.0）
+
+规划入口仍是 `agent.create_plan`，内部由 `agents.orchestrator` 协调 Router、Planner、Resolver、Programmer 等角色。优先自动消解唯一候选与软失败修复，硬问题才进入补充卡片。角色契约见 [AGENTS.md](AGENTS.md)。
 
 ## 通用程序执行（规划器 4.0）
 
