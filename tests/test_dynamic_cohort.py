@@ -121,6 +121,8 @@ def test_model_repairs_continuous_substitution_and_executes_real_worker(inputs, 
         ),
     )
     assert len(calls) == 2 and "派生队列" in calls[1][-1]["content"]
+    assert calls[1][-2]["role"] == "assistant"
+    assert "改用连续关联" in calls[1][-2]["content"]
     assert not plan["questions"], plan["questions"]
     preview = plan["preparation_preview"][0]
     assert preview["included"] == 12 and preview["excluded"] == 14
@@ -316,10 +318,15 @@ def test_boundary_ties_stay_together_and_missing_metadata_is_audited(inputs):
             output="Mg_group",
         ),
     ]
-    prepared = prepare(
-        [metadata, {**taxonomy, "samples": taxonomy["samples"] + ["missing_metadata"]}],
-        ops,
+    matrix = data.load_frame(taxonomy)
+    matrix["missing_metadata"] = matrix.iloc[:, 0]
+    extended = data.import_bytes(
+        pid,
+        "extended.tsv",
+        matrix.to_csv(sep="\t", index_label="feature").encode(),
+        ImportOptions(kind="taxonomy", unit="fraction"),
     )
+    prepared = prepare([metadata, extended], ops)
     assert prepared.membership.loc["missing_metadata", "status"] == "缺少样本信息"
     assert not prepared.membership.loc["missing_metadata", "included"]
     rows = pd.DataFrame({"sample_id": taxonomy["samples"], "Mg": [1] * 8 + [2] * 8 + [3] * 9})

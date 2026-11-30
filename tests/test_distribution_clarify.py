@@ -50,27 +50,21 @@ def test_distribution_request_asks_then_runs_after_answers(client, project):
         ),
     )
     cards = first["clarifications"]
-    assert {card["kind"] for card in cards} == {"unit", "bind_field", "encoding"}
+    # Missing units default to 单位未知; bind/encoding still need confirmation when ambiguous.
+    assert {card["kind"] for card in cards} == {"bind_field", "encoding"}
     assert not any(card["concept"] == "性别" for card in cards)
-    unit = next(card for card in cards if card["kind"] == "unit")
     bind = next(card for card in cards if card["kind"] == "bind_field")
     encoding = next(card for card in cards if card["kind"] == "encoding")
-    assert unit["field"] == "年龄" and bind["field"] == "诊断"
+    assert bind["field"] == "诊断"
     assert bind["concept"] == "自闭症严重程度"
     assert [step["skill"] for step in first["steps"]] == ["data_check"]
     try:
         confirm_run(pid, RunConfirm(plan_id=first["id"]))
     except ValueError as exc:
-        assert "单位" in str(exc) or "诊断" in str(exc)
+        assert "诊断" in str(exc) or "等级" in str(exc) or "顺序" in str(exc)
     else:
         raise AssertionError("未回答补充项时不应开始分析")
     answers = [
-        {
-            "id": unit["id"],
-            "dataset_id": unit["dataset_id"],
-            "field": "年龄",
-            "unit": "岁",
-        },
         {
             "id": bind["id"],
             "dataset_id": bind["dataset_id"],
@@ -93,7 +87,7 @@ def test_distribution_request_asks_then_runs_after_answers(client, project):
     step = next(item for item in second["steps"] if item["skill"] == "field_distribution")
     assert step["parameters"]["fields"] == ["年龄", "诊断", "性别"]
     saved = {field["name"]: field for field in db.get(table["id"])["understanding"]["fields"]}
-    assert saved["年龄"]["unit"] == "岁"
+    assert saved["年龄"]["unit"] == "单位未知"
     assert saved["诊断"]["meaning"] == "自闭症严重程度"
     assert saved["诊断"]["role"] == "ordinal"
     run = confirm_run(pid, RunConfirm(plan_id=second["id"]))

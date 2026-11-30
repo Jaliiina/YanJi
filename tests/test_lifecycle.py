@@ -169,7 +169,7 @@ def test_stale_report_keeps_user_content(client, example):
     assert next(s for s in fetched["sections"] if s["id"] == "purpose")["text"] == "研究目标"
 
 
-def test_report_uses_only_approved_interpretation_codes(example, monkeypatch):
+def test_report_polishes_prose_and_keeps_evidence(example, monkeypatch):
     from yanji.reports import create_report
 
     output = {
@@ -189,17 +189,32 @@ def test_report_uses_only_approved_interpretation_codes(example, monkeypatch):
             }
         ],
     }
-    monkeypatch.setattr(
-        "yanji.reports.model_json",
-        lambda *a, **kw: {
-            "notes": [{"evidence_id": "s1:overview", "note_code": "relative_abundance"}]
-        },
-    )
+
+    def writer(messages, **kwargs):
+        import json
+
+        body = json.loads(messages[1]["content"])
+        assert "专业科学编辑" in messages[0]["content"]
+        assert "不得添加" in messages[0]["content"]
+        return {
+            "sections": [
+                {
+                    "id": section["id"],
+                    "text": "本节展示观测到的优势组成，帮助判断样本的主要特征。"
+                    if section["id"] == "result_0"
+                    else section["text"],
+                }
+                for section in body["editable_sections"]
+            ]
+        }
+
+    monkeypatch.setattr("yanji.reports.model_json", writer)
     report = create_report(
         example["id"], "approved-test", "目的", [output], agent.snapshot(example["id"])
     )
     assert report["ai_status"] == "assisted"
-    assert (
-        "不能据此推断微生物绝对数量"
-        in next(s for s in report["sections"] if s["id"] == "result_0")["text"]
-    )
+    result = next(s for s in report["sections"] if s["id"] == "result_0")
+    assert "帮助判断样本的主要特征" in result["text"]
+    assert result["evidence_ids"] == ["s1:overview"]
+    assert report["evidence"] == output["evidence"]
+    assert not any(s["id"] == "limitations" for s in report["sections"])

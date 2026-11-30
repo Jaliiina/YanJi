@@ -110,12 +110,10 @@ def test_group_comparison_is_set_up_by_answering(client, example):
     db.update(pid, study={})
     first = agent.create_plan(pid, ChatRequest(message="比较两组", mode="comparison"))
     cards = {card["target"]: card for card in answerable(first)}
-    assert set(cards) == {"study.group_column", "study.independent"}
-    assert [item["value"] for item in cards["study.group_column"]["items"]] == ["group"]
-    picks = [
-        {"id": cards["study.group_column"]["id"], "picked": ["group"]},
-        {"id": cards["study.independent"]["id"], "picked": ["no"]},
-    ]
+    # Unique group column is auto-selected; only independence still needs a human.
+    assert set(cards) == {"study.independent"}
+    assert first["snapshot"]["study"]["group_column"] == "group"
+    picks = [{"id": cards["study.independent"]["id"], "picked": ["no"]}]
     # A design the platform cannot test stays stopped, and can still be answered.
     paired = answer(client, pid, first, picks)
     assert [card["target"] for card in answerable(paired)] == ["study.independent"]
