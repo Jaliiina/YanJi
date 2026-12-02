@@ -89,7 +89,10 @@ def update_step_display(project_id: str, run_id: str, step_id: str, body: Displa
     )
     results = list(run.get("results") or [])
     results[result_index] = output
-    steps = [{**s, "parameters": step["parameters"]} if s.get("id") == step_id else s for s in plan.get("steps", [])]
+    steps = [
+        {**s, "parameters": step["parameters"]} if s.get("id") == step_id else s
+        for s in plan.get("steps", [])
+    ]
     updated_plan = {**plan, "steps": steps}
     run = db.update(run_id, results=results, plan=updated_plan)
 
@@ -98,7 +101,9 @@ def update_step_display(project_id: str, run_id: str, step_id: str, body: Displa
 
 
 def _sync_report_figures(project_id, run_id, previous, output):
-    report = next((r for r in db.list_records("report", project_id) if r.get("run_id") == run_id), None)
+    report = next(
+        (r for r in db.list_records("report", project_id) if r.get("run_id") == run_id), None
+    )
     if not report:
         return
     old_titles = {

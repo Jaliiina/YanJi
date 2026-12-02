@@ -326,12 +326,15 @@ def test_retry_invalidates_results_from_an_older_custom_engine(broken_chain, cli
     assert response.json()["results"] == []
 
 
-@pytest.mark.parametrize("detail", [
-    "ValueError: 图表须与确认的方案一致：top_associations_heatmap",
-    "第 17 行输出未遵守确认方案：emit_chart 的名称 'extra' 未声明为 chart",
-    "ValueError: 结果表名称须与确认的方案一致，且不能重复：extra",
-    "计算失败（退出码 71）：sandbox-exec: sandbox_apply: Operation not permitted",
-])
+@pytest.mark.parametrize(
+    "detail",
+    [
+        "ValueError: 图表须与确认的方案一致：top_associations_heatmap",
+        "第 17 行输出未遵守确认方案：emit_chart 的名称 'extra' 未声明为 chart",
+        "ValueError: 结果表名称须与确认的方案一致，且不能重复：extra",
+        "计算失败（退出码 71）：sandbox-exec: sandbox_apply: Operation not permitted",
+    ],
+)
 def test_output_contract_retry_repairs_code_without_redesign(broken_chain, client, detail):
     run, _, _ = broken_chain
     db.update(run["id"], failures=[{"step_id": "s2", "detail": detail}])

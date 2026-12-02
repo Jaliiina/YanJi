@@ -194,8 +194,10 @@ def validate_output_access(program):
             and node.func.id in {"emit_table", "emit_chart"}
         ):
             continue
-        name = node.args[1] if len(node.args) > 1 else next(
-            (item.value for item in node.keywords if item.arg == "name"), None
+        name = (
+            node.args[1]
+            if len(node.args) > 1
+            else next((item.value for item in node.keywords if item.arg == "name"), None)
         )
         # Computed names and control flow remain subject to runtime validation.
         if not isinstance(name, ast.Constant):
@@ -322,9 +324,14 @@ def explain_failure(text):
         return "模型回复过长被截断。可修复并继续；已经通过检查的结果会保留。"
     if "修复未产生实际代码变化" in raw:
         return "自动修复没有改动程序，已停止重复执行。需要改方法时，调整方案后重新确认。"
-    if any(marker in raw for marker in (
-        "输出未遵守确认方案", "图表须与确认的方案一致", "结果表名称须与确认的方案一致",
-    )):
+    if any(
+        marker in raw
+        for marker in (
+            "输出未遵守确认方案",
+            "图表须与确认的方案一致",
+            "结果表名称须与确认的方案一致",
+        )
+    ):
         return "计算程序的产物名称或类型与方案不一致。修复并继续会按已确认的输出约定修正程序。"
     if "隔离计算环境" in raw or "sandbox_apply" in raw:
         return "当前系统不能运行新生成的分析程序。已登记的分析工具仍可使用。"

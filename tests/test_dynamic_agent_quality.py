@@ -116,9 +116,7 @@ def test_literature_queries_do_not_inject_unrelated_domains():
 
 def test_extract_findings_works_for_generic_program_tables(project, tmp_path, monkeypatch):
     table = tmp_path / "assoc.tsv"
-    table.write_text(
-        "gene\toutcome\teffect\tp\tq\nBRCA1\tgrade\t-0.22\t0.001\t0.02\n"
-    )
+    table.write_text("gene\toutcome\teffect\tp\tq\nBRCA1\tgrade\t-0.22\t0.001\t0.02\n")
     monkeypatch.setattr("yanji.reports.artifact_path", lambda *a: table)
     findings = extract_findings(
         [
@@ -126,7 +124,9 @@ def test_extract_findings_works_for_generic_program_tables(project, tmp_path, mo
                 "skill": "custom_analysis",
                 "status": "success",
                 "summary": "自定义关联完成",
-                "artifacts": [{"id": "table", "artifact_type": "table", "output_key": "associations"}],
+                "artifacts": [
+                    {"id": "table", "artifact_type": "table", "output_key": "associations"}
+                ],
             }
         ],
         project["id"],

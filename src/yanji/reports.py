@@ -132,7 +132,16 @@ def compose_report(project_id, run_id, objective, results, snapshot, plan=None, 
     if draft is None:
         # Honest incomplete document: keep analysis + retrieved literature available,
         # but never splice skill summaries into a fake finished paper.
-        incomplete = incomplete_report(objective, provenance, run_id, write_error)
+        analysis_summaries = [
+            result["summary"].strip()
+            for result in results
+            if result.get("status") not in {"failed", "skipped"}
+            and isinstance(result.get("summary"), str)
+            and result["summary"].strip()
+        ]
+        incomplete = incomplete_report(
+            objective, provenance, run_id, write_error, analysis_summaries
+        )
         sections = incomplete["sections"]
         title = project["name"] + " · " + incomplete["title"]
         ai_status = "template"
@@ -216,7 +225,9 @@ def compose_report(project_id, run_id, objective, results, snapshot, plan=None, 
         references_used = next((s for s in sections if s["id"] == "references"), {})
         cited_count = len(references_used.get("evidence_ids", []))
         discussion_empty = not any(
-            s.get("id") == "discussion" or "讨论" in s.get("title", "") or "解读" in s.get("title", "")
+            s.get("id") == "discussion"
+            or "讨论" in s.get("title", "")
+            or "解读" in s.get("title", "")
             for s in sections
             if str(s.get("text") or "").strip()
         )
@@ -265,11 +276,7 @@ def compose_report(project_id, run_id, objective, results, snapshot, plan=None, 
         "literature_retrieval_id": retrieval["id"],
         "literature_status": "attached" if literature_evidence else "empty",
         "discussion_literature_ids": [e["id"] for e in literature_evidence],
-        "selected_figure_ids": [
-            aid
-            for s in sections
-            for aid in s.get("artifact_ids") or []
-        ],
+        "selected_figure_ids": [aid for s in sections for aid in s.get("artifact_ids") or []],
         "generation_status": generation_status,
         "generation_details": {
             "body": {"status": body_status},
@@ -318,6 +325,7 @@ def result_table(report, section_id):
     index = int(section_id.split("_")[-1])
     result = db.get(report["run_id"], "run")["results"][index]
     import re
+
     artifact = None
     for candidate in result.get("artifacts", []):
         if candidate.get("artifact_type") != "table":

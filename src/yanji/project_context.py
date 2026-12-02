@@ -62,9 +62,7 @@ def describe(project_id, datasets=None):
     return {
         "fields": fields,
         "contains_example_data": any(d["source_sha256"] in example_hashes() for d in datasets),
-        "datasets": [
-            _dataset_profile(project_id, d) for d in datasets
-        ],
+        "datasets": [_dataset_profile(project_id, d) for d in datasets],
         "reference_samples": len(reference["samples"]) if reference else 0,
         "matched_metadata": matched_metadata,
         "file_links": _file_links(datasets, matched_metadata, reference),

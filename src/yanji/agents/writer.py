@@ -657,7 +657,9 @@ def polish(
             failed.append({**section, "text": ""})
         elif section["id"] == "purpose":
             # Keep the scientific theme seed when polishing fails.
-            failed.append({**section, "text": (section.get("text") or objective or "").strip()[:2000]})
+            failed.append(
+                {**section, "text": (section.get("text") or objective or "").strip()[:2000]}
+            )
         else:
             failed.append(section)
     return failed, "template", "报告正文生成未完成：" + last_error[:600]

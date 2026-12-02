@@ -438,9 +438,7 @@ def test_existing_report_polish_regenerates_discussion_and_references(client, pr
                 "arguments": [],
             }
         lit = (payload.get("literature") or [None])[0]
-        sentence = (
-            f"既往研究提示该菌对膳食钙有响应[{lit['citation_number']}]。" if lit else ""
-        )
+        sentence = f"既往研究提示该菌对膳食钙有响应[{lit['citation_number']}]。" if lit else ""
         return {
             "title": "钙与菌群的描述性比较",
             "summary": "描述性差异，q=0.2。",

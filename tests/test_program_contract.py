@@ -103,11 +103,14 @@ def output_program(code):
     )
 
 
-@pytest.mark.parametrize("call", [
-    "emit_chart(plt.figure(), 'top_heatmap')",
-    "emit_chart(plt.figure(), name='associations')",
-    "emit_table(pd.DataFrame(), 'extra')",
-])
+@pytest.mark.parametrize(
+    "call",
+    [
+        "emit_chart(plt.figure(), 'top_heatmap')",
+        "emit_chart(plt.figure(), name='associations')",
+        "emit_table(pd.DataFrame(), 'extra')",
+    ],
+)
 def test_undeclared_outputs_rejected_before_execution(call):
     with pytest.raises(adaptive.ProgramFailure, match="输出未遵守确认方案") as exc:
         adaptive.validate_output_access(output_program(call))
@@ -115,18 +118,19 @@ def test_undeclared_outputs_rejected_before_execution(call):
 
 
 def test_output_validation_allows_declared_and_computed_names():
-    adaptive.validate_output_access(output_program(
-        "emit_table(pd.DataFrame(), name='associations')"
-    ))
-    adaptive.validate_output_access(output_program(
-        "name = 'associations'\nemit_table(pd.DataFrame(), name)"
-    ))
+    adaptive.validate_output_access(
+        output_program("emit_table(pd.DataFrame(), name='associations')")
+    )
+    adaptive.validate_output_access(
+        output_program("name = 'associations'\nemit_table(pd.DataFrame(), name)")
+    )
 
 
 def test_generation_corrects_extra_chart_against_frozen_outputs(monkeypatch):
     from yanji import agent
 
     calls = []
+
     def model(messages, **kwargs):
         calls.append(list(messages))
         if len(calls) == 1:

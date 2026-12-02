@@ -117,7 +117,9 @@ def request(path, params=None, *, accept="application/json", optional=False):
                             time.sleep(1.0)
                             continue
                         if not response.is_success:
-                            raise DataError(f"PubMed 返回 HTTP {response.status_code}，请稍后重试。")
+                            raise DataError(
+                                f"PubMed 返回 HTTP {response.status_code}，请稍后重试。"
+                            )
                         parts, size = [], 0
                         for part in response.iter_bytes():
                             size += len(part)
@@ -215,16 +217,19 @@ def _parse_pubmed_xml(content: bytes):
                 authors.append(collective)
                 continue
             name = " ".join(
-                part for part in (_text(author.find("ForeName")), _text(author.find("LastName"))) if part
+                part
+                for part in (_text(author.find("ForeName")), _text(author.find("LastName")))
+                if part
             )
             if name:
                 authors.append(name)
         journal = art.find("Journal")
         year = ""
         if journal is not None:
-            year = _text(journal.find("./JournalIssue/PubDate/Year")) or _text(
-                journal.find("./JournalIssue/PubDate/MedlineDate")
-            )[:4]
+            year = (
+                _text(journal.find("./JournalIssue/PubDate/Year"))
+                or _text(journal.find("./JournalIssue/PubDate/MedlineDate"))[:4]
+            )
         ids = {}
         for node in article.findall("./PubmedData/ArticleIdList/ArticleId"):
             kind = node.get("IdType") or ""

@@ -172,7 +172,7 @@ def review_discussion(objective, findings, sources, brief, drafted, model_json, 
         [
             {
                 "role": "system",
-                    "content": (
+                "content": (
                     "你是科学讨论质量审稿人。判断讨论是否真正解释本次发现，而不是结果复述或文献方向比对清单。"
                     "一个具体结果解释透彻即可；综合多个相关发现也可以，但不要求凑共同机制。"
                     "合格讨论应有清晰科学论点：本次发现意味着什么、文献实际证据如何支持该解释、研究意义是什么。"

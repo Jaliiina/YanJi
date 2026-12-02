@@ -345,7 +345,10 @@ def validate_report_draft(response, dossier, key_numbers=None):
         captions = {
             key: value
             for key, value in captions.items()
-            if key in artifact_ids and isinstance(value, str) and value.strip() and len(value) <= 2000
+            if key in artifact_ids
+            and isinstance(value, str)
+            and value.strip()
+            and len(value) <= 2000
         }
         for key, caption in list(captions.items()):
             cap_missing = _unsupported_numbers(
@@ -486,7 +489,10 @@ def _number_contexts(dossier):
                     {
                         "title": "highlights",
                         "rows": rows,
-                        "truncated": len(rows) < int((item.get("table_titles") or [{}])[0].get("row_count") or len(rows) + 1),
+                        "truncated": len(rows)
+                        < int(
+                            (item.get("table_titles") or [{}])[0].get("row_count") or len(rows) + 1
+                        ),
                     }
                 ],
             }
@@ -568,33 +574,50 @@ def _unsupported_numbers(text, allowed, contexts, claims=None, section_id=""):
     return ", ".join(sorted(missing)[:12]) or "（阈值或格式无法核对）"
 
 
-def incomplete_report(objective, provenance, run_id, error):
+def incomplete_report(objective, provenance, run_id, error, analysis_summaries=None):
     """Honest incomplete document — never fake a finished scientific report."""
-    return {
-        "title": (objective or "研究报告")[:200],
-        "summary": "",
-        "sections": [
+    summaries = [
+        summary.strip()[:2000]
+        for summary in analysis_summaries or []
+        if isinstance(summary, str) and summary.strip()
+    ]
+    sections = [
+        {
+            "id": "purpose",
+            "title": "研究主题",
+            "text": (objective or "").strip()[:2000],
+            "artifact_ids": [],
+            "figure_captions": {},
+            "evidence_ids": [],
+            "claims": [],
+        },
+        {
+            "id": "status",
+            "title": "报告生成状态",
+            "text": (
+                "专业报告正文尚未完成。分析结果与图表已保留，可在不重跑计算的情况下重新生成报告。"
+                + ((" 原因：" + error) if error else "")
+            )[:2000],
+            "artifact_ids": [],
+            "figure_captions": {},
+            "evidence_ids": [],
+            "claims": [],
+        },
+    ]
+    if summaries:
+        sections.append(
             {
-                "id": "purpose",
-                "title": "研究主题",
-                "text": (objective or "").strip()[:2000],
+                "id": "analysis_outputs",
+                "title": "附录：计算摘要（未经科学解读）",
+                "text": "\n".join(summaries)[:12000],
                 "artifact_ids": [],
                 "figure_captions": {},
                 "evidence_ids": [],
                 "claims": [],
-            },
-            {
-                "id": "status",
-                "title": "报告生成状态",
-                "text": (
-                    "专业报告正文尚未完成。分析结果与图表已保留，可在不重跑计算的情况下重新生成报告。"
-                    + ((" 原因：" + error) if error else "")
-                )[:2000],
-                "artifact_ids": [],
-                "figure_captions": {},
-                "evidence_ids": [],
-                "claims": [],
-            },
+            }
+        )
+    sections.extend(
+        [
             {
                 "id": "inputs",
                 "title": "附录：数据来源",
@@ -613,7 +636,12 @@ def incomplete_report(objective, provenance, run_id, error):
                 "evidence_ids": [],
                 "claims": [],
             },
-        ],
+        ]
+    )
+    return {
+        "title": (objective or "研究报告")[:200],
+        "summary": "",
+        "sections": sections,
         "supplement_note": "",
     }
 
@@ -700,9 +728,7 @@ def _recover_claims(claims, text, evidence_ids, snippets, citation_of=None):
             numbers = [int(n) for n in re.findall(r"\[(\d+)\]", claim_text)]
             if not numbers:
                 numbers = [
-                    citation_of[eid]
-                    for eid in claim_ids
-                    if isinstance(citation_of.get(eid), int)
+                    citation_of[eid] for eid in claim_ids if isinstance(citation_of.get(eid), int)
                 ]
             for number in numbers:
                 sentence = _sentence_with_citation(text, number)

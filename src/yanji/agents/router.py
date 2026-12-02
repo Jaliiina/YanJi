@@ -41,11 +41,7 @@ def draft(state):
     # assert_group_numeric_scope still rejects wrong substitutes after drafting.
     named = (
         None
-        if state.keep is not None
-        or revised
-        or request.mode != "agent"
-        or distribution
-        or prep
+        if state.keep is not None or revised or request.mode != "agent" or distribution or prep
         else resolve_named_samples(request.message, state.datasets, request.include_report)
     )
     descriptive = any(

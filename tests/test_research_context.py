@@ -15,9 +15,10 @@ from yanji.research_context import (
 def test_recommend_intent_and_meta_objective():
     assert classify_intent("比较两组差异", "agent") == "explicit"
     assert classify_intent("任意", "recommend") == "recommend"
-    assert classify_intent(
-        "请根据所选文件及已保存背景，设计最少必要的描述性探索分析。", "agent"
-    ) == "recommend"
+    assert (
+        classify_intent("请根据所选文件及已保存背景，设计最少必要的描述性探索分析。", "agent")
+        == "recommend"
+    )
     assert is_meta_objective("重新运行组成分析，按新参数生成图表和报告。")
 
 

@@ -264,9 +264,7 @@ class ChatRequest(StrictModel):
     study: StudyConfig | None = None
     include_report: bool = True
     message: str = Field(min_length=1, max_length=8000)
-    mode: Literal["agent", "overview", "comparison", "contribution", "skill", "recommend"] = (
-        "agent"
-    )
+    mode: Literal["agent", "overview", "comparison", "contribution", "skill", "recommend"] = "agent"
     parameters: SkillParams = Field(default_factory=SkillParams)
     skill_id: str | None = None
 

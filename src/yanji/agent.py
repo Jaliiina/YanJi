@@ -570,11 +570,7 @@ def guided(request, project_id):
     from .research_context import classify_intent, is_meta_objective
 
     intent = classify_intent(request.message, request.mode)
-    objective = (
-        "数据概览与描述性分析"
-        if is_meta_objective(request.message)
-        else request.message
-    )
+    objective = "数据概览与描述性分析" if is_meta_objective(request.message) else request.message
     return AnalysisPlan(
         objective=objective,
         research_theme=objective,

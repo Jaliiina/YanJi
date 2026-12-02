@@ -146,10 +146,13 @@ def test_online_task_to_report(api, project, client):
     result = literature.process(literature.claim())
     assert result["status"] == "completed" and result["source"] == "pubmed"
     item = result["items"][0]
-    assert client.put(
-        f"/api/v1/projects/{pid}/papers/{item['id']}",
-        json={"selected": True, "note": "在线文献"},
-    ).status_code == 200
+    assert (
+        client.put(
+            f"/api/v1/projects/{pid}/papers/{item['id']}",
+            json={"selected": True, "note": "在线文献"},
+        ).status_code
+        == 200
+    )
     report = db.create("report", pid, revision=1, evidence=[], sections=[])
     response = client.post(
         f"/api/v1/projects/{pid}/reports/{report['id']}/literature",

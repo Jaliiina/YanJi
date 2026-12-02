@@ -98,6 +98,7 @@ def is_display_only_change(before: dict, after: dict) -> bool:
     """True when only chart display fields differ."""
     left = compute_params(before or {})
     right = compute_params(after or {})
+
     # Normalize empties for stable compare.
     def _norm(value):
         if value in ("", None, []):

@@ -118,9 +118,7 @@ def _payload(state, repair_feedback=""):
     from ..research_context import build_agent_payload, classify_intent, research_theme
 
     project_context = describe(state.project_id, state.datasets)
-    intent = classify_intent(
-        state.request.message, state.request.mode, state.answered
-    )
+    intent = classify_intent(state.request.message, state.request.mode, state.answered)
     theme = research_theme(
         message=state.request.message,
         intent=intent,

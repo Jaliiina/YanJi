@@ -124,9 +124,7 @@ def test_report_unverified_narrative_falls_back(example, monkeypatch):
     assert r["ai_status"] == "template" and r["ai_warning"]
     assert r["generation_status"] == "failed"
     # Failed writing must not invent a finished scientific discussion.
-    assert not any(
-        s["id"] == "discussion" and (s.get("text") or "").strip() for s in r["sections"]
-    )
+    assert not any(s["id"] == "discussion" and (s.get("text") or "").strip() for s in r["sections"])
     purpose = next(s for s in r["sections"] if s["id"] == "purpose")
     assert "本研究旨在" not in (purpose.get("text") or "")
     assert purpose.get("text") in {"", None, "测试"}

@@ -349,7 +349,13 @@ def extract_findings(results, project_id, objective="", plan=None, limit=5, stud
             "custom_analysis",
             "program",
         }:
-            preferred_keys = ["associations", "association", "models", "correlation", "differential"]
+            preferred_keys = [
+                "associations",
+                "association",
+                "models",
+                "correlation",
+                "differential",
+            ]
             kind = "association"
         elif skill in {"group_feature_summary"}:
             preferred_keys = ["group_feature_ranks", "group_ranks"]
@@ -549,7 +555,9 @@ def result_contexts(results, project_id):
                     nrows=20000,
                     keep_default_na=False,
                 )
-                sort_key = next((c for c in ("q", "p", "pvalue", "padj") if c in frame.columns), None)
+                sort_key = next(
+                    (c for c in ("q", "p", "pvalue", "padj") if c in frame.columns), None
+                )
                 if sort_key:
                     frame = frame.assign(
                         _rank=pd.to_numeric(frame[sort_key], errors="coerce")
@@ -563,8 +571,7 @@ def result_contexts(results, project_id):
                         "title": artifact.get("title", ""),
                         "columns": list(frame.columns.drop("_rank", errors="ignore")),
                         "rows": [
-                            _clean_record(row)
-                            for row in frame.head(head_n).to_dict("records")
+                            _clean_record(row) for row in frame.head(head_n).to_dict("records")
                         ],
                         "row_count": count,
                         "truncated": count > head_n,
@@ -1049,9 +1056,14 @@ def gather_literature(project_id, objective, findings, source="pubmed", plan=Non
         if len(items) >= 8 or len(query_log) >= 12:
             break
 
-    # Background search when entity hits are empty, or findings exist but none cleared
-    # the threshold — negative/exploratory reports still need topic-level evidence.
-    if not items and objective.strip() and len(query_log) < 12:
+    has_concrete_findings = any(
+        finding.get("kind") not in {"summary", "objective"}
+        and str(finding.get("label") or "").strip()
+        for finding in findings
+    )
+    # Topic-level background is useful for exploratory reports, but must not stand
+    # in for missing literature on a specific entity.
+    if not items and not has_concrete_findings and objective.strip() and len(query_log) < 12:
         fallback = build_search_queries(
             {"label": "", "kind": "objective", "direction": "", "context": objective},
             objective=objective,
@@ -1064,9 +1076,7 @@ def gather_literature(project_id, objective, findings, source="pubmed", plan=Non
                 re.search(r"菌|微生物|microbi|bacter|taxa|species|gut", objective, re.I)
             )
             if exposures and microbial:
-                fallback = [
-                    f"({' OR '.join(exposures[:3])}) AND (gut microbiota OR microbiome)"
-                ]
+                fallback = [f"({' OR '.join(exposures[:3])}) AND (gut microbiota OR microbiome)"]
             elif exposures:
                 fallback = [" AND ".join(exposures[:4])]
             elif tokens:

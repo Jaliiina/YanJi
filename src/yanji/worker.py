@@ -148,8 +148,7 @@ def execute_step(run, step, completed, directory, i, total):
                     "step": step,
                     "snapshot": run["snapshot"],
                     "completed": completed,
-                    "objective": run["plan"].get("research_theme")
-                    or run["plan"]["objective"],
+                    "objective": run["plan"].get("research_theme") or run["plan"]["objective"],
                 },
                 ensure_ascii=False,
             )
