@@ -23,7 +23,6 @@ def draft(state):
     from ..clarify import resolves_distribution
     from ..routing import (
         normalize_goal,
-        resolve_group_numeric,
         resolve_named_samples,
     )
 
@@ -38,11 +37,8 @@ def draft(state):
         and request.mode == "agent"
         and resolves_distribution(request.message, state.datasets)
     )
-    group_numeric = (
-        None
-        if state.keep is not None or revised or prep or request.mode != "agent" or distribution
-        else resolve_group_numeric(request.message, state.datasets, request.include_report)
-    )
+    # group×numeric stays with the Planner so field bindings follow the data profile;
+    # assert_group_numeric_scope still rejects wrong substitutes after drafting.
     named = (
         None
         if state.keep is not None
@@ -50,7 +46,6 @@ def draft(state):
         or request.mode != "agent"
         or distribution
         or prep
-        or group_numeric is not None
         else resolve_named_samples(request.message, state.datasets, request.include_report)
     )
     descriptive = any(
@@ -62,13 +57,9 @@ def draft(state):
         agent.validate_plan(state.plan, state.project_id, state.datasets)
         state.log("router", "keep")
         return True
-    if group_numeric is not None:
-        state.plan = group_numeric
-        state.origin = "guided"
-        agent.validate_plan(state.plan, state.project_id, state.datasets)
-        state.log("router", "group_numeric")
-        return True
     if named is not None:
+        named.research_theme = request.message
+        named.intent = "guided"
         state.plan = named
         state.origin = "guided"
         agent.validate_plan(state.plan, state.project_id, state.datasets)
@@ -77,6 +68,8 @@ def draft(state):
     if descriptive and any(d["data_type"] == "taxonomy" for d in state.datasets):
         state.plan = AnalysisPlan(
             objective=request.message,
+            research_theme=request.message,
+            intent="guided",
             summary="按你的说明改为描述性菌群组成，不做组间统计检验。",
             steps=[
                 Step(id="s1", skill="data_check", reason="确认丰度表可读取。"),
@@ -103,6 +96,8 @@ def draft(state):
     if distribution:
         state.plan = AnalysisPlan(
             objective=request.message,
+            research_theme=request.message,
+            intent="guided",
             summary="先确认字段对应，再计算分布。",
             steps=[Step(id="s1", skill="data_check", reason="确认所选表格可以读取。")],
         )
@@ -110,7 +105,8 @@ def draft(state):
         state.notes.append("__distribution__")
         state.log("router", "distribution")
         return True
-    if request.mode == "agent":
+    if request.mode in {"agent", "recommend"}:
+        # Open research design and recommendation both go to the Planner.
         return False
     state.plan = agent.guided(request, state.project_id)
     agent.validate_plan(state.plan, state.project_id, state.datasets)

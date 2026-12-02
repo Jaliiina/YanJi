@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { post, request } from "../api";
 import { LiteraturePanel } from "./LiteraturePanel";
-import type { Run } from "../types";
+import type { CitationClaim, Run } from "../types";
 
 import {
   ArrowDown,
@@ -50,9 +50,65 @@ export function ReportEditor({
       text: string;
       evidence_ids: string[];
       report_revision: number;
+      claims?: CitationClaim[];
     } | null>(null),
     [drafting, setDrafting] = useState("");
+  const [writingEvidence, setWritingEvidence] = useState<string[] | null>(null);
+  const literatureEvidence = report.evidence.filter(
+    (e) => e.parameters?.source === "literature",
+  );
+  const chosenEvidence = writingEvidence ?? literatureEvidence.map((e) => e.id);
   const options = [...reports].reverse();
+  const citedNumbers = new Set(
+    report.sections
+      .filter((s) => s.id !== "references")
+      .flatMap((s) =>
+        [...s.text.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])),
+      ),
+  );
+  const citedCount = new Set(
+    literatureEvidence
+      .filter((e) => e.citation_number && citedNumbers.has(e.citation_number))
+      .map((e) => e.citation_number),
+  ).size;
+  function citedText(text: string, ids: string[]) {
+    return text.split(/(\[\d+\])/).map((part, index) => {
+      const match = part.match(/^\[(\d+)\]$/);
+      if (!match) return part;
+      const number = Number(match[1]);
+      const e =
+        report.evidence.find(
+          (x) => x.citation_number === number && ids.includes(x.id),
+        ) ||
+        // Fall back to global citation lookup so [n] still opens the paper
+        // when a section omitted evidence_ids (e.g. cleaned abstract).
+        report.evidence.find((x) => x.citation_number === number);
+      return e ? (
+        <button
+          key={index}
+          className="inline-citation"
+          title={e.statement}
+          onClick={() => onEvidence(e)}
+        >
+          {part}
+        </button>
+      ) : (
+        part
+      );
+    });
+  }
+  function reportParagraphs(text: string, ids: string[]) {
+    const blocks = text
+      .split(/\n{2,}/)
+      .map((block) => block.trim())
+      .filter(Boolean);
+    const parts = blocks.length ? blocks : [text];
+    return parts.map((block, index) => (
+      <p className="report-text" key={index}>
+        {citedText(block, ids)}
+      </p>
+    ));
+  }
   const [availableFigures, setAvailableFigures] = useState<string[]>([]);
   const stale = reports.find((r) => r.id === report.id)?.stale ?? report.stale;
   useEffect(() => {
@@ -80,7 +136,15 @@ export function ReportEditor({
     setReport({
       ...report,
       sections: report.sections.map((s, i) =>
-        i === index ? { ...s, ...patch } : s,
+        i === index
+          ? {
+              ...s,
+              ...(patch.text !== undefined && patch.claims === undefined
+                ? { claims: [] }
+                : {}),
+              ...patch,
+            }
+          : s,
       ),
     });
     setEdited(true);
@@ -101,6 +165,8 @@ export function ReportEditor({
             if (edited && !confirm("切换会放弃未保存修改，继续吗？")) return;
             setReport(reports.find((r) => r.id === e.target.value)!);
             setEdited(false);
+            setWritingEvidence(null);
+            setDraft(null);
           }}
         >
           {options.map((r) => (
@@ -176,7 +242,7 @@ export function ReportEditor({
             setPolishing(true);
             try {
               const updated = await post<Report>(
-                `/projects/${pid}/reports/${report.id}/polish`,
+                `/projects/${pid}/reports/${report.id}/regenerate`,
                 { expected_revision: report.revision },
               );
               setReport({ ...updated, stale });
@@ -188,26 +254,82 @@ export function ReportEditor({
             }
           }}
         >
-          {polishing ? "正在润色…" : "润色报告"}
+          {polishing ? "正在生成正文、文献与解读…" : "重新生成完整报告"}
         </button>
         <span className="badge">
-          {report.ai_status === "assisted" ? "写作整理已完成" : "计算结果草稿"}
+          {report.generation_status === "complete"
+            ? "完整报告已生成"
+            : report.generation_status === "partial"
+              ? "报告生成未完成"
+              : report.ai_status === "assisted"
+                ? "正文已生成"
+                : "报告待完善"}
         </span>
+        {citedCount > 0 && <span className="badge">结果解读已引用文献</span>}
+        {citedCount === 0 && (
+          <span className="badge">尚无通过检查的文献引用</span>
+        )}
       </div>
       {report.ai_warning && (
         <p className="muted" role="status">
-          {report.ai_warning}
+          {report.ai_warning
+            .replace(/详见 generation_details[；;]?/g, "")
+            .replace(/generation_details/g, "生成详情")
+            .trim()}
         </p>
       )}
+      {report.generation_details &&
+        report.generation_status !== "complete" && (
+          <details className="details">
+            <summary>报告尚未全部完成的原因</summary>
+            <p>
+              {report.generation_details.body.status !== "complete"
+                ? "正文仍需完善。"
+                : "正文已完成。"}
+              {report.generation_details.literature.cited
+                ? ` 已引用 ${report.generation_details.literature.cited} 篇文献。`
+                : " 尚未写入通过检查的文献引用。"}
+              {report.generation_details.discussion.status === "complete"
+                ? " 结果解读已完成。"
+                : " 结果解读未完成。"}
+            </p>
+            {report.generation_details.discussion.error && (
+              <p>{report.generation_details.discussion.error}</p>
+            )}
+          </details>
+        )}
       <LiteraturePanel
         pid={pid}
         report={report}
+        compact
         disabled={edited || polishing}
         onUpdate={(r) => {
           setReport({ ...r, stale: report.stale });
           void onSave();
         }}
       />
+      {editMode && !!literatureEvidence.length && (
+        <details className="details" open>
+          <summary>选择本次起草使用的文献证据</summary>
+          {literatureEvidence.map((e) => (
+            <label className="check-label" key={e.id}>
+              <input
+                type="checkbox"
+                checked={chosenEvidence.includes(e.id)}
+                onChange={(event) =>
+                  setWritingEvidence(
+                    event.target.checked
+                      ? [...chosenEvidence, e.id]
+                      : chosenEvidence.filter((id) => id !== e.id),
+                  )
+                }
+              />
+              [{e.citation_number}] {e.statement} ·{" "}
+              {String(e.values.location || "")}
+            </label>
+          ))}
+        </details>
+      )}
       <article className="report-paper">
         {editMode ? (
           <input
@@ -222,7 +344,7 @@ export function ReportEditor({
           <h1>{report.title}</h1>
         )}
         <div className="report-subtitle">
-          研迹 · 研究分析报告 <span>版本 {report.revision}</span>
+          研迹 · 专业研究报告 <span>版本 {report.revision}</span>
         </div>
         {report.sections.map((s, i) => (
           <section className="report-section" key={s.id}>
@@ -271,11 +393,13 @@ export function ReportEditor({
                           text: string;
                           evidence_ids: string[];
                           report_revision: number;
+                          claims?: CitationClaim[];
                         }>(`/projects/${pid}/reports/${report.id}/draft`, {
                           section_id: s.id,
                           instruction:
                             "将本节整理为连贯、准确的中文论文段落。保留证据与局限，不添加缺失的研究细节。",
                           expected_revision: report.revision,
+                          evidence_ids: chosenEvidence,
                         });
                         setDraft({ section: s.id, ...result });
                       } catch (e) {
@@ -291,7 +415,14 @@ export function ReportEditor({
                 {draft?.section === s.id && (
                   <div className="writing-draft">
                     <h3>待审核草稿</h3>
-                    <p>{draft.text}</p>
+                    <p>{citedText(draft.text, draft.evidence_ids)}</p>
+                    {draft.claims?.map((claim, n) => (
+                      <blockquote key={n} className="literature-quote">
+                        <p>{claim.text}</p>
+                        <p>原文：{claim.quote}</p>
+                        <small>引用待审核</small>
+                      </blockquote>
+                    ))}
                     <div className="form-actions">
                       <button
                         className="secondary"
@@ -308,6 +439,7 @@ export function ReportEditor({
                           change(i, {
                             text: draft.text,
                             evidence_ids: draft.evidence_ids,
+                            claims: draft.claims,
                           });
                           setDraft(null);
                         }}
@@ -329,8 +461,83 @@ export function ReportEditor({
             ) : (
               <>
                 <h2>{s.title}</h2>
-                <p className="report-text">{s.text}</p>
+                {reportParagraphs(s.text, s.evidence_ids)}
               </>
+            )}
+            {!!s.claims?.length && (
+              <details className="details">
+                <summary>论述与原文对应 · {s.claims.length} 条</summary>
+                {s.claims.map((claim, n) => (
+                  <div key={n} className="literature-passage">
+                    <p>{claim.text}</p>
+                    <blockquote>{claim.quote}</blockquote>
+                    <span className="badge">
+                      {
+                        {
+                          pending: "待审核",
+                          accepted: "人工已核对",
+                          rejected: "需修改",
+                        }[claim.review_status]
+                      }
+                    </span>
+                    {editMode && (
+                      <>
+                        <button
+                          onClick={() =>
+                            change(i, {
+                              claims: s.claims!.map((c, j) =>
+                                j === n
+                                  ? { ...c, review_status: "accepted" }
+                                  : c,
+                              ),
+                            })
+                          }
+                        >
+                          确认支持
+                        </button>
+                        <button
+                          onClick={() =>
+                            change(i, {
+                              claims: s.claims!.map((c, j) =>
+                                j === n
+                                  ? { ...c, review_status: "rejected" }
+                                  : c,
+                              ),
+                            })
+                          }
+                        >
+                          标记需修改
+                        </button>
+                      </>
+                    )}
+                  </div>
+                ))}
+              </details>
+            )}
+            {editMode && (
+              <details className="details">
+                <summary>调整本节引用</summary>
+                {literatureEvidence.map((e) => (
+                  <label className="check-label" key={e.id}>
+                    <input
+                      type="checkbox"
+                      checked={s.evidence_ids.includes(e.id)}
+                      onChange={(event) =>
+                        change(i, {
+                          evidence_ids: event.target.checked
+                            ? [...s.evidence_ids, e.id]
+                            : s.evidence_ids.filter((id) => id !== e.id),
+                          claims: [],
+                        })
+                      }
+                    />
+                    [{e.citation_number}] {e.statement}
+                  </label>
+                ))}
+                <p className="muted">
+                  修改引用后，请同步调整正文中的 [编号] 并重新审核论述。
+                </p>
+              </details>
             )}
             {editMode && availableFigures.length > 0 && (
               <details className="details">
@@ -356,26 +563,60 @@ export function ReportEditor({
                 </div>
               </details>
             )}
-            {s.evidence_ids.map((id) => {
-              const e = report.evidence.find((x) => x.id === id);
-              return (
-                e && (
-                  <button
-                    key={id}
-                    className="evidence-ref"
-                    onClick={() => onEvidence(e)}
-                  >
-                    <ShieldCheck size={12} />
-                    {e.parameters?.source === "literature"
-                      ? "文献依据"
-                      : "计算依据"}
-                  </button>
-                )
-              );
-            })}
+            {s.id !== "key_findings" &&
+              s.id !== "references" &&
+              !!s.evidence_ids.length && (
+                <details className="details evidence-trace">
+                  <summary>
+                    证据追溯 · {s.evidence_ids.length}
+                  </summary>
+                  <div className="evidence-buttons">
+                    {s.evidence_ids.map((id) => {
+                      const e = report.evidence.find((x) => x.id === id);
+                      return (
+                        e && (
+                          <button
+                            key={id}
+                            className="evidence-ref"
+                            onClick={() => onEvidence(e)}
+                          >
+                            <ShieldCheck size={12} />
+                            {e.parameters?.source === "literature"
+                              ? `[${e.citation_number ?? "?"}] ${e.statement}`
+                              : "计算依据"}
+                          </button>
+                        )
+                      );
+                    })}
+                  </div>
+                  <p className="muted">
+                    正文中的 [编号] 可直接打开对应文献；此处保留计算依据与证据映射供核对。
+                  </p>
+                </details>
+              )}
             {s.artifact_ids.map((id) => (
               <div className="report-figure" key={id}>
                 <img src={artifactUrl(id)} alt={s.title} />
+                <p className="figure-caption">
+                  图{" "}
+                  {report.figures?.find((f) => f.artifact_id === id)?.number ??
+                    availableFigures.indexOf(id) + 1}
+                  ：{s.figure_captions?.[id] || s.title}
+                </p>
+                {editMode && (
+                  <textarea
+                    aria-label="图注"
+                    value={s.figure_captions?.[id] || ""}
+                    onChange={(e) =>
+                      change(i, {
+                        figure_captions: {
+                          ...s.figure_captions,
+                          [id]: e.target.value,
+                        },
+                      })
+                    }
+                  />
+                )}
                 {editMode && (
                   <button
                     className="text-button"
@@ -393,6 +634,38 @@ export function ReportEditor({
             ))}
           </section>
         ))}
+        {editMode && (
+          <div className="form-actions">
+            {[
+              ["background", "研究背景"],
+              ["discussion", "结果解读"],
+            ].map(([id, title]) => (
+              <button
+                key={id}
+                className="secondary"
+                disabled={report.sections.some((s) => s.id === id)}
+                onClick={() => {
+                  setReport({
+                    ...report,
+                    sections: [
+                      ...report.sections,
+                      {
+                        id,
+                        title,
+                        text: "",
+                        evidence_ids: [],
+                        artifact_ids: [],
+                      },
+                    ],
+                  });
+                  setEdited(true);
+                }}
+              >
+                添加{title}
+              </button>
+            ))}
+          </div>
+        )}
         {editMode && (
           <button
             className="secondary"

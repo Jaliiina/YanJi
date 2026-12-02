@@ -100,8 +100,16 @@ def emit_table(frame, name):
 
 def emit_chart(figure, name):
     output = outputs.get(name)
-    if not output or output["kind"] != "chart" or name in records or not isinstance(figure, Figure):
-        raise ValueError("图表须与确认的方案一致：" + str(name))
+    allowed = [key for key, value in outputs.items() if value["kind"] == "chart"]
+    if not output or output["kind"] != "chart":
+        raise ValueError(
+            f"图表须与确认的方案一致：{name!r} 未声明为chart；允许图表：{allowed}。"
+            "没有约定图表时删除附加emit_chart，不能自行增加产物。"
+        )
+    if name in records:
+        raise ValueError("图表须与确认的方案一致，不能重复输出：" + str(name))
+    if not isinstance(figure, Figure):
+        raise ValueError("emit_chart需要matplotlib Figure对象：" + str(name))
     files = []
     for suffix in ("png", "svg"):
         filename = name + "." + suffix

@@ -391,6 +391,7 @@ class Outcome:
     study: dict | None = None
     dataset_ids: list | None = None
     accepted: list = dataclass_field(default_factory=list)
+    dataset_replacements: dict = dataclass_field(default_factory=dict)
 
 
 def _unmatched(source, metadata, study):
@@ -412,7 +413,7 @@ def _ungrouped(source, metadata, study):
     return values[values.eq("")].index.tolist()
 
 
-def apply_answers(project_id, plan, answers):
+def apply_answers(project_id, plan, answers, completed_mappings=None):
     from . import db
     from .data import remap, selected_inputs
     from .understanding import describe
@@ -538,7 +539,8 @@ def apply_answers(project_id, plan, answers):
                 mapping = {}
             else:
                 missing, free = _unmatched(source, metadata, study)
-                mapping = {k: v for k, v in answer.mapping.items() if v}
+                completed = (completed_mappings or {}).get(answer.id, {})
+                mapping = {k: v for k, v in answer.mapping.items() if v and k not in completed}
                 targets = list(mapping.values())
                 if (
                     not set(mapping) <= set(missing)
@@ -553,13 +555,15 @@ def apply_answers(project_id, plan, answers):
                         {target: sample for sample, target in mapping.items()},
                         [],
                     )
+                    out.dataset_replacements[metadata["id"]] = newer["id"]
                     dataset_ids = [
                         newer["id"] if item == metadata["id"] else item for item in dataset_ids
                     ]
                     datasets = selected_inputs(project_id, dataset_ids)
                 dropped = [sample for sample in missing if sample not in mapping]
             study["excluded_samples"] = sorted({*study["excluded_samples"], *dropped})
-            parts = [f"{sample} 对应 {target}" for sample, target in mapping.items()]
+            logged_mapping = {**((completed_mappings or {}).get(answer.id, {})), **mapping}
+            parts = [f"{sample} 对应 {target}" for sample, target in logged_mapping.items()]
             if dropped:
                 parts.append(f"本次不纳入 {len(dropped)} 个样本：{_preview(dropped)}")
             notes[card["id"]] = {

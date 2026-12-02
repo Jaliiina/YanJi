@@ -637,13 +637,28 @@ export interface components {
              * @default agent
              * @enum {string}
              */
-            mode: "agent" | "overview" | "comparison" | "contribution" | "skill";
+            mode: "agent" | "overview" | "comparison" | "contribution" | "skill" | "recommend";
             parameters?: components["schemas"]["SkillParams"];
             /**
              * Skill Id
              * @default null
              */
             skill_id: string | null;
+        };
+        /** CitationClaim */
+        CitationClaim: {
+            /** Text */
+            text: string;
+            /** Evidence Ids */
+            evidence_ids: string[];
+            /** Quote */
+            quote: string;
+            /**
+             * Review Status
+             * @default pending
+             * @enum {string}
+             */
+            review_status: "pending" | "accepted" | "rejected";
         };
         /** ClarificationAnswer */
         ClarificationAnswer: {
@@ -836,6 +851,11 @@ export interface components {
              */
             description: string;
         };
+        /** ReportPolishRequest */
+        ReportPolishRequest: {
+            /** Expected Revision */
+            expected_revision: number;
+        };
         /** ReportSection */
         ReportSection: {
             /** Id */
@@ -854,6 +874,12 @@ export interface components {
              * @default []
              */
             artifact_ids: string[];
+            /** Figure Captions */
+            figure_captions?: {
+                [key: string]: string;
+            };
+            /** Claims */
+            claims?: components["schemas"]["CitationClaim"][];
         };
         /** ReportUpdate */
         ReportUpdate: {

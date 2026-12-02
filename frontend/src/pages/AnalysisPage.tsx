@@ -195,12 +195,17 @@ export function AnalysisPage({
                   </div>
                 )}
                 <details className="details">
-                  <summary>技术详情</summary>
+                  <summary>需要排查时查看详情</summary>
+                  <p className="muted">
+                    以下内容供定位问题；日常使用可忽略。
+                  </p>
                   <pre>
-                    {currentRun.results
-                      .filter((r) => r.status === "failed")
-                      .map((r) => r.failure?.detail || r.summary)
-                      .join("\n\n") || currentRun.error}
+                    {(
+                      currentRun.results
+                        .filter((r) => r.status === "failed")
+                        .map((r) => r.failure?.message || r.summary)
+                        .join("\n\n") || currentRun.error || ""
+                    ).slice(0, 1200)}
                   </pre>
                 </details>
               </div>
@@ -251,25 +256,20 @@ export function AnalysisPage({
                   currentRun.plan.steps.find((s) => s.id === r.step_id)
                     ?.parameters || defaults
                 }
-                onReconfigure={(p) =>
-                  plan(
-                    "skill",
-                    `重新运行${names[r.skill]}，按新参数生成图表和报告。`,
-                    p,
-                    r.skill,
-                    Object.values(
-                      (
-                        currentRun.snapshot as
-                          { datasets?: Record<string, string> } | undefined
-                      )?.datasets || {},
-                    ),
-                    (
-                      currentRun.snapshot as {
-                        study?: WorkspacePageProps["detail"]["study"];
-                      }
-                    )?.study,
-                  )
-                }
+                onDisplayUpdate={async (p) => {
+                  if (!selected || !currentRun) return;
+                  await post(
+                    `/projects/${selected}/runs/${currentRun.id}/steps/${r.step_id}/display`,
+                    {
+                      title: p.title,
+                      palette: p.palette,
+                      top_n: p.top_n,
+                      group_order: p.group_order,
+                    },
+                  );
+                  await refresh();
+                  setNotice("图表展示已更新。");
+                }}
               />
             ))}
           {currentRun.status === "running" && (
@@ -293,8 +293,11 @@ export function AnalysisPage({
                 <strong>
                   {detail.reports.some((r) => r.run_id === currentRun.id)
                     ? "查看研究报告"
-                    : "将本次结果整理为报告"}
+                    : "生成完整研究报告"}
                 </strong>
+                {!detail.reports.some((r) => r.run_id === currentRun.id) && (
+                  <p>生成研究主题、方案、图文结果与文献解读报告</p>
+                )}
               </div>
               <ArrowUpRight size={20} />
             </button>

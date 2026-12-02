@@ -4,24 +4,38 @@
 runtime/
 node_modules/
 frontend/dist/
+frontend/node_modules/
 __pycache__/
 *.pyc
 .pytest_cache/
 .coverage
 htmlcov/
 .DS_Store
+Thumbs.db
 
 *.tsbuildinfo
 .ruff_cache/
+.mypy_cache/
 .env.*
 !.env.example
 
-# Local research fixtures
+# Local research fixtures and temporary debugging artifacts
 raw_data/
+现有文献/
+tmp/
+tmp_*.py
+tests/test_debug_*.py
+*.chart.json.bak
+.coverage.*
+coverage.xml
+exports/
+/reports/
 
 # Local development records containing research-run details
 /docs/ITERATION.md
 /docs/PRODUCT_REDESIGN_V2.md
+/docs/PLANNING_REGRESSION.md
+/docs/CASE_MG_PATHWAYS.md
 
 # Local tooling, editor state and generated packages
 .idea/
@@ -30,7 +44,6 @@ raw_data/
 .codex/
 .cursor/
 .pnpm-store/
-.mypy_cache/
 *.egg-info/
 build/
 dist/
@@ -40,5 +53,13 @@ dist/
 *.sqlite3-*
 *.db
 *.db-*
-.coverage.*
-coverage.xml
+
+# Secrets and credentials (never commit)
+*.pem
+*.key
+credentials.json
+secrets.*
+*_secret.*
+
+# Matplotlib / OS caches
+.matplotlib/

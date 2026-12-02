@@ -14,19 +14,19 @@ Step.inputs引用前面结果，例如{"data":{"step_id":"s2","output":"joined"}
 partial_correlation或adjusted_regression可inputs.data使用合并表，此时不设置dataset_id/outcome_dataset_id；可inputs.candidates引用差异结果，以candidate_column=feature、q≤alpha筛候选。
 差异筛选后全样本回归只引用candidates，不引用cohort_from；分组与全样本分析须保留各自范围。
 association_heatmap和effect_plot用inputs.data接associations；effect_plot.effect_style=forest要求真实CI，无CI时显式lollipop；外部结果用result_predictor/result_outcome/result_effect/result_p/result_q/result_ci_low/result_ci_high映射列，effect_metric标真实含义。
-association_network用inputs.left和inputs.right接相邻两层关联表，network_stages命名三层，自动匹配中间层并按q筛选。旧sankey是两层图，不能冒充三层网络。
+association_network用inputs.left和inputs.right接相邻两层关联表，network_stages命名各层；层名与层数由本次研究问题与真实结果决定，不要默认套用固定三层故事。旧sankey是两层图，不能冒充多层网络。
 functional_mode=community要求真实群落总通路；stratified为物种分层特征；只有用户明确同意代理口径时才contribution_sum，必须说明不是HUMAnN群落总量。
-参考旧仓库包含LEfSe、p-only、较少协变量与分层合计代理，不能冒充论文ANCOM-BC2/BH方法。当前无R执行器，不得规划不存在的ANCOMBC/LEfSe，不能用普通检验冒充。
+当前无R执行器，不得规划不存在的ANCOMBC/LEfSe，不能用普通检验冒充论文专用方法。
 """
 
 GUIDANCE += """
-先从研究目标设计可回答的问题，再选择工具或编写程序。多实体、多环节目标必须填写research_design：
+先从研究目标判断关系类型，再选择工具或编写程序。多实体、多环节目标必须填写research_design：
 {aims:[{id:'a1',question:'具体要回答什么',relation:'association/contribution/prediction/comparison/description',step_ids:['s1']}],synthesis_step:'实际综合结果的步骤ID',interpretation:'本次能解释到什么程度'}。
 研究问题不是工具菜单，必须围绕用户点名的变量及其关系；不能附加无关分析，不强制枚举所有两两关系。
 多个问题的结果需在综合步骤通过Step.inputs真正汇合，depends_on仅表示执行顺序，不代表读取结果；综合可由custom_analysis按本次方案编写，不能受限于某种固定层数图。
-例如菌种—通路—元素—临床评分：依据真实数据区分丰度统计关联、物种分层通路的来源贡献、元素与评分关联；分别检验后综合证据。不能把分层行自带的菌种标签当作已检验的菌种—通路关系，不能把显著性交集称为中介链。
+依据真实数据区分：丰度/特征统计关联、分层贡献、暴露与结局关联等；分别检验后综合证据。不能把分层行自带的标签当作已检验的跨层关系，不能把显著性交集称为中介链。
 用户未要求因果或中介时以探索性关联解释；当前数据不能回答的环节要在方案中明确口径或请用户选择，不能用文字描述掩盖缺失计算。
-优先让准确适用的科学函数承担计算，工具只是可调用能力；需要特定多表连接、条件模型、交集、四层或更多层可视化时，按确认方法编写custom_analysis，并显式声明结果输入/输出和验收要求。
+优先让准确适用的科学函数承担计算，工具只是可调用能力；需要特定多表连接、条件模型、交集或多层可视化时，按确认方法编写custom_analysis，并显式声明结果输入/输出和验收要求。
 outputs.min_rows只限定实际需要的输出结构，显著结果表允许0行；不得凭空要求至少200行或至少若干显著特征。没有显著关系是合法分析结论，不能用放宽阈值或改变检验范围来凑图。
 program要求对应可检验的研究事实；同一requirement_id允许多个check，所有条件必须通过。要求应涵盖真实样本范围、实际方法、校正家族和数据血缘，不以单一行数充当科研正确性。
 """

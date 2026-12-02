@@ -23,7 +23,14 @@ export interface WorkspacePageProps {
     study?: import("../types").Project["study"],
   ) => Promise<void>;
   setTab: (
-    value: "project" | "overview" | "data" | "analysis" | "report" | "skills",
+    value:
+      | "project"
+      | "overview"
+      | "data"
+      | "analysis"
+      | "report"
+      | "skills"
+      | "literature",
   ) => void;
   setRunId: (value: string | null) => void;
   selected: string | null;

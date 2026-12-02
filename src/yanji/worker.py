@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from . import db
 from .agent import fingerprint
-from .config import runtime_root
+from .config import ROOT, runtime_root
 from .preparation import VERSION as PREPARATION_VERSION
 from .skills.registry import CATALOG
 
@@ -47,6 +47,7 @@ def event(run_id, kind, message, **data):
 
 def cache_key(snapshot, step, completed=(), project_id=None):
     # Dataset ID pins immutable values; source hashes and transform metadata protect reuse semantics.
+    # Display-only plot options are excluded so title/palette tweaks do not invalidate compute cache.
     datasets = [db.get(i, "dataset") for i in snapshot["datasets"].values()]
     inputs = [
         {
@@ -56,6 +57,7 @@ def cache_key(snapshot, step, completed=(), project_id=None):
         }
         for d in datasets
     ]
+    from .research_context import compute_params
     from .result_inputs import resolve
 
     upstream = resolve(
@@ -63,6 +65,9 @@ def cache_key(snapshot, step, completed=(), project_id=None):
         step.get("inputs", {}),
         completed,
     )
+    parameters = step.get("parameters") or {}
+    if isinstance(parameters, dict):
+        parameters = compute_params(parameters)
     return fingerprint(
         {
             "inputs": inputs,
@@ -70,7 +75,7 @@ def cache_key(snapshot, step, completed=(), project_id=None):
             "understanding": snapshot.get("understanding", {}),
             "skill": step["skill"],
             "version": CATALOG[step["skill"]].version,
-            "parameters": step["parameters"],
+            "parameters": parameters,
             "program": step.get("program"),
             "upstream": upstream,
             "preparation_version": PREPARATION_VERSION,
@@ -143,7 +148,8 @@ def execute_step(run, step, completed, directory, i, total):
                     "step": step,
                     "snapshot": run["snapshot"],
                     "completed": completed,
-                    "objective": run["plan"]["objective"],
+                    "objective": run["plan"].get("research_theme")
+                    or run["plan"]["objective"],
                 },
                 ensure_ascii=False,
             )
@@ -426,16 +432,38 @@ def main():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     recover()
-    while not STOP:
-        run = claim_next()
-        if run:
-            try:
-                run_one(run)
-            except Exception as exc:
-                db.update(run["id"], status="failed", error=str(exc)[:1000])
-                event(run["id"], "failed", str(exc)[:1000])
-        else:
-            time.sleep(0.5)
+    # Separate durable consumer: literature network/model waits never block numerical jobs.
+    import sys
+
+    literature_env = os.environ.copy()
+    literature_env["PYTHONPATH"] = (
+        str(ROOT / "src") + os.pathsep + literature_env.get("PYTHONPATH", "")
+    )
+    literature_process = subprocess.Popen(
+        [sys.executable, "-m", "yanji.literature"], env=literature_env
+    )
+    try:
+        while not STOP:
+            if literature_process.poll() not in {None, 0}:
+                literature_process = subprocess.Popen(
+                    [sys.executable, "-m", "yanji.literature"], env=literature_env
+                )
+            run = claim_next()
+            if run:
+                try:
+                    run_one(run)
+                except Exception as exc:
+                    db.update(run["id"], status="failed", error=str(exc)[:1000])
+                    event(run["id"], "failed", str(exc)[:1000])
+            else:
+                time.sleep(0.5)
+    finally:
+        literature_process.terminate()
+        try:
+            literature_process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            literature_process.kill()
+            literature_process.wait()
 
 
 if __name__ == "__main__":

@@ -18,15 +18,17 @@ def create_plan(project_id, request: ChatRequest, answered=None, accepted=None, 
     """
     from .. import agent, db
     from ..clarify import finish, model_cards
+    from ..research_context import classify_intent, sanitize_plan_objective
 
     answered = list(answered or [])[-24:]
     accepted = list(dict.fromkeys(accepted or []))
     datasets = selected_inputs(project_id, request.dataset_ids)
     if not datasets:
-        raise DataError("请先上传至少一份丰度表或样本信息。")
+        raise DataError("请先上传至少一份数据文件。")
     db.create("message", project_id, role="user", content=request.message)
     study = request.study.model_dump() if request.study is not None else None
     snap = agent.snapshot(project_id, request.dataset_ids, study)
+    intent = classify_intent(request.message, request.mode, answered)
 
     state = PlanState(
         project_id=project_id,
@@ -37,8 +39,10 @@ def create_plan(project_id, request: ChatRequest, answered=None, accepted=None, 
         answered=answered,
         accepted=accepted,
         keep=keep,
+        intent=intent,
+        prior_theme=getattr(request, "_prior_theme", "") or "",
     )
-    state.log("orchestrator", "start", request.mode)
+    state.log("orchestrator", "start", f"{request.mode}:{intent}")
 
     if not router.draft(state):
         plan, raw_cards, _ctx = planner.draft(state)
@@ -97,7 +101,7 @@ def create_plan(project_id, request: ChatRequest, answered=None, accepted=None, 
 
     # Soft failures: ask planner to repair instead of dumping a free-text card on the user.
     soft = [issue for issue in issues if getattr(issue, "code", "") in REPLAN_CODES]
-    if soft and state.origin == "model" and keep is None and request.mode == "agent":
+    if soft and state.origin == "model" and keep is None and request.mode in {"agent", "recommend"}:
         feedback = "；".join(str(issue) for issue in soft)[:3500]
         try:
             state.log("orchestrator", "repair_round", feedback[:200])
@@ -136,6 +140,16 @@ def create_plan(project_id, request: ChatRequest, answered=None, accepted=None, 
         suffix = " ".join(n for n in state.notes if not n.startswith("__"))
         if suffix and suffix not in (state.plan.summary or ""):
             state.plan.summary = ((state.plan.summary or "").rstrip() + " " + suffix).strip()[:800]
+
+    # Keep user-facing objective as the scientific theme, never system/UI copy.
+    theme = sanitize_plan_objective(
+        state.plan,
+        message=request.message,
+        intent=getattr(state, "intent", "explicit"),
+        prior_theme=state.prior_theme,
+    )
+    state.plan.research_theme = theme
+    state.plan.intent = getattr(state, "intent", "explicit")
 
     finish(state.plan, issues, state.datasets, effective)
     # Resolve scientific prerequisites before asking the programmer to implement
@@ -203,19 +217,22 @@ def revise(project_id, plan_id, body):
     from ..contracts import StudyConfig
 
     note = {"question": "方案调整说明", "answer": body.message.strip()}
+    theme = row.get("research_theme") or row["objective"]
+    request = ChatRequest(
+        message=theme,
+        mode="agent",
+        dataset_ids=row.get("dataset_ids"),
+        study=StudyConfig.model_validate(row["study_override"])
+        if row.get("study_override") is not None
+        else None,
+        include_report=any(step.get("skill") == "report" for step in row.get("steps", [])),
+        skill_id=None,
+        parameters=SkillParams.model_validate(row.get("request_parameters") or {}),
+    )
+    request._prior_theme = theme  # noqa: SLF001 — carry theme across revise without polluting message
     return create_plan(
         project_id,
-        ChatRequest(
-            message=row["objective"],
-            mode="agent",
-            dataset_ids=row.get("dataset_ids"),
-            study=StudyConfig.model_validate(row["study_override"])
-            if row.get("study_override") is not None
-            else None,
-            include_report=any(step.get("skill") == "report" for step in row.get("steps", [])),
-            skill_id=None,
-            parameters=SkillParams.model_validate(row.get("request_parameters") or {}),
-        ),
+        request,
         answered=[*(row.get("clarification_log") or []), note],
         accepted=list(row.get("accepted") or []),
     )
@@ -225,11 +242,15 @@ def clarify(project_id, plan_id, body):
     from .. import db
     from ..clarify import apply_answers
     from ..contracts import StudyConfig
+    from ..plan_inputs import rebind_plan_inputs, resume_sample_mapping
 
     row = db.get(plan_id, "plan")
     if row["project_id"] != project_id:
         raise DataError("记录不属于当前项目。")
-    out = apply_answers(project_id, row, body.answers)
+    row, completed = resume_sample_mapping(project_id, row, body.answers)
+    out = apply_answers(project_id, row, body.answers, completed_mappings=completed)
+    if out.dataset_replacements:
+        row = rebind_plan_inputs(row, out.dataset_replacements)
     study = row.get("study_override") if out.study is None else out.study
     mode = row.get("request_mode") or "agent"
     parameters = dict(row.get("request_parameters") or {})
@@ -244,20 +265,30 @@ def clarify(project_id, plan_id, body):
             patch = out.step_params.get(step["id"])
             steps.append({**step, "parameters": {**step["parameters"], **patch}} if patch else step)
         keep = (
-            AnalysisPlan(objective=row["objective"], summary=row["summary"], steps=steps),
+            AnalysisPlan(
+                objective=row.get("research_theme") or row["objective"],
+                research_theme=row.get("research_theme") or row["objective"],
+                summary=row["summary"],
+                steps=steps,
+                research_design=row.get("research_design"),
+                intent=row.get("intent") or "explicit",
+            ),
             row.get("origin") or "guided",
         )
+    theme = row.get("research_theme") or row["objective"]
+    request = ChatRequest(
+        message=theme,
+        mode=mode if mode != "recommend" else "agent",
+        dataset_ids=row.get("dataset_ids") if out.dataset_ids is None else out.dataset_ids,
+        study=StudyConfig.model_validate(study) if study is not None else None,
+        include_report=any(step.get("skill") == "report" for step in row.get("steps", [])),
+        skill_id=row.get("skill_id"),
+        parameters=SkillParams.model_validate(parameters),
+    )
+    request._prior_theme = theme  # noqa: SLF001
     return create_plan(
         project_id,
-        ChatRequest(
-            message=row["objective"],
-            mode=mode,
-            dataset_ids=row.get("dataset_ids") if out.dataset_ids is None else out.dataset_ids,
-            study=StudyConfig.model_validate(study) if study is not None else None,
-            include_report=any(step.get("skill") == "report" for step in row.get("steps", [])),
-            skill_id=row.get("skill_id"),
-            parameters=SkillParams.model_validate(parameters),
-        ),
+        request,
         answered=[*(row.get("clarification_log") or []), *out.notes],
         accepted=[*(row.get("accepted") or []), *out.accepted],
         keep=keep,

@@ -19,6 +19,8 @@ export function SettingsPanel() {
     url: string;
     kind: string;
   } | null>(null);
+  const [literatureBusy, setLiteratureBusy] = useState(false);
+  const [literatureMessage, setLiteratureMessage] = useState("");
   useEffect(() => {
     request<{ configured: boolean; url: string; kind: string }>(
       "/settings/literature",
@@ -76,7 +78,48 @@ export function SettingsPanel() {
       {message && <p className="connection-message">{message}</p>}
       <section className="literature-settings">
         <h3>文献服务</h3>
-        <p>{literature?.configured ? literature.url : "尚未连接"}</p>
+        <p>
+          PubMed 已内置，为通用生物医学检索，无需 API
+          密钥。在项目文献中选择在线检索。
+        </p>
+        <p>
+          本地文献库仅包含你导入的文献（主题由导入内容决定），在“项目文献”中管理。
+        </p>
+        {literature?.url && <p>外部服务：{literature.url}</p>}
+        <button
+          className="primary"
+          disabled={literatureBusy}
+          onClick={async () => {
+            setLiteratureBusy(true);
+            setLiteratureMessage("");
+            try {
+              const d = await post<{
+                ok: boolean;
+                message: string;
+                latency_ms?: number;
+              }>("/settings/literature/test");
+              setLiteratureMessage(
+                d.ok
+                  ? `${d.message}（${d.latency_ms ?? "?"} ms）`
+                  : d.message || "PubMed 连接失败。",
+              );
+            } catch (e) {
+              setLiteratureMessage((e as Error).message);
+            } finally {
+              setLiteratureBusy(false);
+            }
+          }}
+        >
+          {literatureBusy ? (
+            <LoaderCircle className="spin" size={16} />
+          ) : (
+            <Activity size={16} />
+          )}
+          测试 PubMed
+        </button>
+        {literatureMessage && (
+          <p className="connection-message">{literatureMessage}</p>
+        )}
         <details className="details">
           <summary>接入方式</summary>
           <p>

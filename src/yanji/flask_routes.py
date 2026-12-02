@@ -16,6 +16,7 @@ from .contracts import (
     ChatRequest,
     ClarifyRequest,
     DatasetVersion,
+    DisplayUpdate,
     ImportOptions,
     MappingUpdate,
     MeaningRequest,
@@ -54,7 +55,7 @@ def FileResponse(path, filename=None, media_type=None):
     )
 
 
-def belongs(record_id, project_id, kind):
+def belongs(record_id, project_id, kind=None):
     record = db.get(record_id, kind)
     if record["project_id"] != project_id:
         raise HTTPException(404, "记录不属于当前项目。")
@@ -348,7 +349,15 @@ def confirm_run(pid: str, body: RunConfirm):
     parsed = AnalysisPlan.model_validate(
         {
             k: plan[k]
-            for k in ("objective", "summary", "steps", "questions", "research_design")
+            for k in (
+                "objective",
+                "research_theme",
+                "summary",
+                "steps",
+                "questions",
+                "research_design",
+                "intent",
+            )
             if k in plan
         }
     )
@@ -388,6 +397,19 @@ def confirm_run(pid: str, body: RunConfirm):
 @bp.route("/api/v1/projects/<pid>/runs/<rid>", methods=["GET"])
 def run_detail(pid: str, rid: str):
     return belongs(rid, pid, "run")
+
+
+@bp.route("/api/v1/projects/<pid>/runs/<rid>/steps/<step_id>/display", methods=["POST"])
+def update_display(pid: str, rid: str, step_id: str):
+    """Re-render charts for one step without creating a new analysis plan."""
+    belongs(rid, pid, "run")
+    from .display import update_step_display
+
+    body = DisplayUpdate.model_validate(request.get_json(silent=True) or {})
+    try:
+        return update_step_display(pid, rid, step_id, body)
+    except data.DataError as exc:
+        raise HTTPException(400, str(exc)) from None
 
 
 @bp.route("/api/v1/projects/<pid>/runs/<rid>/cancel", methods=["POST"])
@@ -501,7 +523,14 @@ def report_from_run(pid, rid):
     run = belongs(rid, pid, "run")
     if run["status"] != "completed":
         raise data.DataError("分析完成后才能整理报告。")
-    return create_report(pid, rid, run["plan"]["objective"], run["results"], run["snapshot"])
+    return create_report(
+        pid,
+        rid,
+        run["plan"]["objective"],
+        run["results"],
+        run["snapshot"],
+        plan=run.get("plan"),
+    )
 
 
 @bp.route("/api/v1/projects/<pid>/reports/<report_id>", methods=["PUT"])
@@ -512,6 +541,36 @@ def edit_report(pid: str, report_id: str):
     if len({s.id for s in body.sections}) != len(body.sections):
         raise data.DataError("章节 ID 必须唯一。")
     for section in body.sections:
+        import re
+
+        if any(len(caption) > 2000 for caption in section.figure_captions.values()):
+            raise data.DataError("图注不能超过2000字符。")
+
+        literature_ids = {
+            e["id"]: e
+            for e in r["evidence"]
+            if e.get("parameters", {}).get("source") == "literature"
+        }
+        numbered = {
+            e.get("citation_number")
+            for e in literature_ids.values()
+            if e["id"] in section.evidence_ids
+        }
+        if (
+            section.id != "references"
+            and set(map(int, re.findall(r"\[(\d+)\]", section.text))) - numbered
+        ):
+            raise data.DataError("正文文献编号与本节所选引用不一致。")
+        for claim in section.claims:
+            if claim.text not in section.text or not claim.evidence_ids:
+                raise data.DataError("论述与当前正文不一致，请重新审核引用。")
+            for eid in claim.evidence_ids:
+                if (
+                    eid not in section.evidence_ids
+                    or eid not in literature_ids
+                    or claim.quote not in literature_ids[eid]["values"].get("snippet", "")
+                ):
+                    raise data.DataError("论述引用与原文不一致。")
         if not set(section.evidence_ids).issubset(allowed_evidence):
             raise data.DataError("引用了未知证据。")
         for aid in section.artifact_ids:
@@ -537,20 +596,59 @@ def edit_report(pid: str, report_id: str):
         return db.serialize(row)
 
 
-@bp.post("/api/v1/projects/<pid>/reports/<report_id>/polish")
-def polish_report(pid, report_id):
-    from .reports import model_json, polish
+@bp.post("/api/v1/projects/<pid>/reports/<report_id>/regenerate")
+def regenerate_report(pid, report_id):
+    from .reports import compose_report
 
     body = ReportPolishRequest.model_validate(request.get_json(silent=True) or {})
     report = belongs(report_id, pid, "report")
     if report["revision"] != body.expected_revision:
         raise HTTPException(409, "报告已更新，请刷新后重试。")
     run = belongs(report["run_id"], pid, "run")
+    if run["status"] != "completed":
+        raise data.DataError("分析完成后才能生成完整报告。")
+    values = compose_report(
+        pid, run["id"], run["plan"]["objective"], run["results"], run["snapshot"], plan=run["plan"]
+    )
+    with db.session() as session:
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        row = session.get(db.Record, report_id)
+        if row.data["revision"] != body.expected_revision:
+            raise HTTPException(409, "报告已更新，请刷新后重试。")
+        row.data = {**row.data, **values, "revision": body.expected_revision + 1}
+        session.flush()
+        return db.serialize(row)
+
+
+@bp.post("/api/v1/projects/<pid>/reports/<report_id>/polish")
+def polish_report(pid, report_id):
+    """Retry report writing. Prefer full scientific regeneration when the run is intact."""
+    from .agents.writer import polish
+    from .discussion import WRITING_VERSION
+
+    body = ReportPolishRequest.model_validate(request.get_json(silent=True) or {})
+    report = belongs(report_id, pid, "report")
+    if report["revision"] != body.expected_revision:
+        raise HTTPException(409, "报告已更新，请刷新后重试。")
+    run = belongs(report["run_id"], pid, "run")
+    if run.get("snapshot") is not None and run.get("status") == "completed":
+        return regenerate_report(pid, report_id)
+
+    # Legacy / incomplete-run path: rewrite existing sections without recomputing analysis.
+    from .agent import model_json
+
     sections, status, warning = polish(
-        run["plan"]["objective"], report["sections"], report["evidence"], run["results"], model_json
+        (run.get("plan") or {}).get("objective") or report.get("title") or "研究报告",
+        report["sections"],
+        report.get("evidence") or [],
+        run.get("results") or [],
+        model_json,
+        plan=run.get("plan"),
+        findings=report.get("findings") or [],
+        figures=report.get("figures") or [],
     )
     if status != "assisted":
-        raise data.DataError(warning)
+        raise data.DataError(warning or "报告正文生成未完成。")
     with db.session() as session:
         session.connection().exec_driver_sql("BEGIN IMMEDIATE")
         row = session.get(db.Record, report_id)
@@ -560,7 +658,8 @@ def polish_report(pid, report_id):
             **row.data,
             "sections": sections,
             "ai_status": status,
-            "ai_warning": "",
+            "writing_version": WRITING_VERSION,
+            "ai_warning": warning,
             "revision": body.expected_revision + 1,
         }
         session.flush()
@@ -617,22 +716,38 @@ def model_settings():
 
 @bp.get("/api/v1/settings/literature")
 def literature_settings():
+    from .literature import status
     from .writing_support import config
 
     cfg = config()
+    local = status()
     return {
-        "configured": bool(cfg["url"]),
+        "configured": True,
+        "providers": [
+            {"id": "local", "available": local["total"] > 0},
+            {"id": "pubmed", "available": True, "requires_key": False},
+        ],
+        "local": local,
         "kind": cfg["kind"],
         "url": cfg["url"],
         "knowledge_base": cfg["kb"],
     }
 
 
+@bp.post("/api/v1/settings/literature/test")
+def literature_test():
+    from .pubmed import probe
+
+    return probe()
+
+
 @bp.post("/api/v1/projects/<pid>/literature")
 def find_literature(pid):
-    from .writing_support import retrieve
+    from .writing_support import queue_retrieval
 
-    return retrieve(pid, LiteratureRequest.model_validate(request.get_json(silent=True) or {}))
+    return queue_retrieval(
+        pid, LiteratureRequest.model_validate(request.get_json(silent=True) or {})
+    ), 202
 
 
 @bp.get("/api/v1/projects/<pid>/literature")
@@ -648,6 +763,7 @@ def attach_literature(pid, rid):
     class AttachRequest(StrictModel):
         retrieval_id: str
         paper_id: str
+        chunk_id: str | None = None
         expected_revision: int
 
     body = AttachRequest.model_validate(request.get_json(silent=True) or {})
@@ -656,6 +772,7 @@ def attach_literature(pid, rid):
         belongs(body.retrieval_id, pid, "retrieval"),
         body.paper_id,
         body.expected_revision,
+        body.chunk_id,
     )
 
 
@@ -781,3 +898,147 @@ def event_stream(pid, rid):
             time.sleep(1)
 
     return Response(events(), mimetype="text/event-stream")
+
+
+@bp.get("/api/v1/literature/status")
+def local_literature_status():
+    from .literature import status
+
+    return status()
+
+
+@bp.post("/api/v1/projects/<pid>/literature/import")
+def import_literature(pid):
+    from .literature import ImportRequest, queue_import
+
+    body = ImportRequest.model_validate(request.get_json(silent=True) or {})
+    return queue_import(pid, body.path), 202
+
+
+@bp.get("/api/v1/projects/<pid>/literature/tasks")
+def literature_tasks(pid):
+    db.get(pid, "project")
+    return sorted(
+        db.list_records("retrieval", pid) + db.list_records("literature_import", pid),
+        key=lambda x: x["created_at"],
+    )
+
+
+@bp.get("/api/v1/projects/<pid>/literature/tasks/<tid>")
+def literature_task(pid, tid):
+    task = belongs(tid, pid)
+    if task["kind"] not in {"retrieval", "literature_import"}:
+        raise HTTPException(404, "文献任务不存在。")
+    return task
+
+
+@bp.post("/api/v1/projects/<pid>/literature/tasks/<tid>/cancel")
+def cancel_literature_task(pid, tid):
+    task = belongs(tid, pid)
+    if task["kind"] not in {"retrieval", "literature_import"}:
+        raise HTTPException(404, "文献任务不存在。")
+    with db.session() as session:
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        row = session.get(db.Record, tid)
+        if row.data["status"] in {"queued", "running"}:
+            row.data = {
+                **row.data,
+                "cancel_requested": True,
+                **({"status": "cancelled"} if row.data["status"] == "queued" else {}),
+            }
+        session.flush()
+        return db.serialize(row)
+
+
+@bp.get("/api/v1/projects/<pid>/papers")
+def project_papers(pid):
+    from .literature import listing
+
+    try:
+        offset = max(0, int(request.args.get("offset", 0)))
+    except ValueError:
+        raise data.DataError("分页参数无效。") from None
+    return listing(
+        pid, request.args.get("q", "")[:2000], request.args.get("selected") == "true", offset
+    )
+
+
+@bp.get("/api/v1/projects/<pid>/papers/<paper_id>")
+def read_project_paper(pid, paper_id):
+    from .literature import paper
+
+    db.get(pid, "project")
+    return paper(paper_id)
+
+
+@bp.put("/api/v1/projects/<pid>/papers/<paper_id>")
+def update_project_paper(pid, paper_id):
+    from .literature import PaperSelection, select_paper
+
+    return select_paper(
+        pid, paper_id, PaperSelection.model_validate(request.get_json(silent=True) or {})
+    )
+
+
+@bp.post("/api/v1/projects/<pid>/reports/<rid>/papers")
+def attach_project_paper(pid, rid):
+    from .literature import paper
+    from .writing_support import attach
+
+    class AttachPaperRequest(StrictModel):
+        paper_id: str
+        chunk_id: str
+        expected_revision: int
+
+    body = AttachPaperRequest.model_validate(request.get_json(silent=True) or {})
+    report = belongs(rid, pid, "report")
+    document = paper(body.paper_id)
+    if document["level"] == "仅题名":
+        raise data.DataError("只有题名，不能作为正文证据。")
+    chunk = next((x for x in document["chunks"] if x["id"] == body.chunk_id), None)
+    if chunk is None:
+        raise data.DataError("原文片段不存在。")
+    item = {
+        **{k: v for k, v in document.items() if k != "chunks"},
+        "snippet": chunk["text"],
+        "chunk_id": chunk["id"],
+        "location": chunk["location"],
+        "source": "local",
+        "level": "摘要" if chunk["location"].startswith("摘要") else "正文片段",
+    }
+    snapshot = db.create(
+        "retrieval",
+        pid,
+        query="人工选择原文片段",
+        mode="manual",
+        status="completed",
+        items=[item],
+        steps=[],
+    )
+    return attach(report, snapshot, body.paper_id, body.expected_revision, body.chunk_id)
+
+
+@bp.post("/api/v1/projects/<pid>/papers/<paper_id>/fetch")
+def fetch_external_paper(pid, paper_id):
+    from pydantic import Field
+
+    from . import europe_pmc, literature, pubmed
+
+    class FetchPaperRequest(StrictModel):
+        query: str = Field(default="", max_length=2000)
+
+    db.get(pid, "project")
+    body = FetchPaperRequest.model_validate(request.get_json(silent=True) or {})
+    document = literature.paper(paper_id)
+    provider = document.get("provider")
+    if provider == "pubmed":
+        result = pubmed.read(document, body.query)
+    elif provider == "europe_pmc":
+        result = europe_pmc.read(document, body.query)
+    else:
+        raise data.DataError("该文献不是可在线获取全文的检索记录。")
+    return {
+        **literature.paper(paper_id),
+        "read_status": result["read_status"],
+        "read_error": result.get("read_error"),
+    }

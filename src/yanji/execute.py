@@ -13,14 +13,17 @@ def main():
     initialize()
     spec = json.loads(Path(sys.argv[1]).read_text())
     if spec["step"]["skill"] == "report":
+        from . import db
         from .reports import create_report
 
+        run = db.get(spec["run_id"], "run")
         report = create_report(
             spec["project_id"],
             spec["run_id"],
             spec["objective"],
             spec["completed"],
             spec["snapshot"],
+            plan=run.get("plan"),
         )
         output = {
             "skill": "report",

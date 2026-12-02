@@ -63,23 +63,73 @@ def describe(project_id, datasets=None):
         "fields": fields,
         "contains_example_data": any(d["source_sha256"] in example_hashes() for d in datasets),
         "datasets": [
-            {
-                "id": d["id"],
-                "filename": d["filename"],
-                "type": d["data_type"],
-                "revision": d["revision"],
-                "samples": len(d["samples"]),
-                "features": d["features"],
-                "mapping_required": mapping_suggestions(project_id, d)["needs_confirmation"],
-                "description": d.get("understanding", {}).get("description", ""),
-                "fields": __import__("yanji.understanding", fromlist=["describe"]).describe(d)[
-                    "fields"
-                ]
-                if d["data_type"] in {"table", "metadata"}
-                else [],
-            }
-            for d in datasets
+            _dataset_profile(project_id, d) for d in datasets
         ],
         "reference_samples": len(reference["samples"]) if reference else 0,
         "matched_metadata": matched_metadata,
+        "file_links": _file_links(datasets, matched_metadata, reference),
     }
+
+
+def _dataset_profile(project_id, dataset):
+    from .understanding import describe as field_profile
+
+    profile = {
+        "id": dataset["id"],
+        "filename": dataset["filename"],
+        "type": dataset["data_type"],
+        "revision": dataset["revision"],
+        "samples": len(dataset["samples"]),
+        "features": dataset["features"],
+        "mapping_required": mapping_suggestions(project_id, dataset)["needs_confirmation"],
+        "description": dataset.get("understanding", {}).get("description", ""),
+        "fields": [],
+        "relations": [],
+    }
+    if dataset["data_type"] in {"table", "metadata"}:
+        understood = field_profile(dataset)
+        profile["fields"] = understood["fields"]
+        profile["relations"] = understood.get("relations", [])
+    elif dataset["data_type"] == "taxonomy":
+        profile["relations"] = [
+            {
+                "kind": "feature_matrix",
+                "description": "分类学丰度矩阵：行为特征、列为样本（或相反方向以登记信息为准）。",
+                "confidence": "structural",
+            }
+        ]
+    elif dataset["data_type"] == "functional":
+        profile["relations"] = [
+            {
+                "kind": "feature_matrix",
+                "description": "功能/通路丰度矩阵，可与样本信息按样本标识对齐。",
+                "confidence": "structural",
+            }
+        ]
+    return profile
+
+
+def _file_links(datasets, matched_metadata, reference):
+    links = []
+    if reference and matched_metadata:
+        meta = next((d for d in datasets if d["data_type"] == "metadata"), None)
+        if meta:
+            links.append(
+                {
+                    "left": meta["id"],
+                    "right": reference["id"],
+                    "via": "sample_index",
+                    "matched_samples": matched_metadata,
+                    "note": "样本信息与组学矩阵可通过样本标识一对一对齐。",
+                }
+            )
+    tables = [d for d in datasets if d["data_type"] in {"table", "metadata"}]
+    if len(tables) > 1:
+        links.append(
+            {
+                "kind": "multiple_tables",
+                "dataset_ids": [d["id"] for d in tables],
+                "note": "存在多份表格；跨表分析前需明确主键与用途，不可默认拼接。",
+            }
+        )
+    return links

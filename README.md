@@ -100,28 +100,36 @@ YanJi/
 ├── worker.py               # 独立后台任务入口
 ├── src/yanji/
 │   ├── flask_app.py        # Flask 应用与本地请求保护
-│   ├── flask_routes.py     # 业务接口
+│   ├── flask_routes.py     # 业务接口（/api/v1）
 │   ├── contracts.py        # 数据、方案和结果契约
 │   ├── data.py             # 数据导入、版本与映射
 │   ├── understanding.py    # 字段画像与说明
-│   ├── agent.py            # 规划、校验与补充信息
+│   ├── agent.py            # 规划入口、校验与补充信息
+│   ├── agents/             # 多智能体编排（路由/规划/消解/写作）
 │   ├── preparation.py      # 队列准备与预览
+│   ├── sample_alignment.py # 样本主键对齐与审计
 │   ├── result_inputs.py    # 上游结果绑定
 │   ├── skills/             # 工具目录、分析方法与绘图
 │   ├── adaptive.py         # 通用程序生成、隔离执行与验收
 │   ├── worker.py           # 持久化队列、缓存与恢复
-│   ├── reports.py          # 报告和导出
-│   └── writing_support.py  # 文献检索与写作支持
+│   ├── execute.py          # 单步骤子进程入口
+│   ├── reports.py          # 报告编排与导出
+│   ├── report_writing.py   # 报告首稿结构与写作提示
+│   ├── interpretation.py   # 结果解读与报告用文献证据
+│   ├── literature.py       # 本地文献库索引与导入 worker
+│   ├── pubmed.py           # PubMed / NCBI 在线检索
+│   ├── writing_support.py  # 交互式文献检索与章节草稿
+│   └── discussion.py       # 讨论章节科学写作辅助
 ├── frontend/src/           # 页面、数据工作区、结果和报告编辑器
 ├── tests/                  # 接口、方法与流程回归
 ├── scripts/                # 类型契约生成与离线复现
 ├── assets/fonts/           # 中文字体及其许可证
-├── docs/                   # 使用、架构和方法文档
+├── docs/                   # 维护与方法文档（入口见下方导航）
 ├── requirements.txt        # 运行依赖
 └── requirements-dev.txt    # 测试与代码检查依赖
 ```
 
-`runtime/`、`raw_data/`、本地密钥、依赖目录、缓存和构建产物均不进入版本控制。
+`runtime/`、`raw_data/`、本地文献库、本地密钥、依赖目录、缓存、日志和构建产物均不进入版本控制。维护时优先阅读 [系统架构](docs/ARCHITECTURE.md) 与 [功能实现 Pipeline](docs/IMPLEMENTATION_PIPELINE.md)。
 
 ## 开发与验证
 
@@ -177,15 +185,23 @@ ZIP 复现包包含所选数据、参数、执行代码、结果和依赖；解�
 
 ## 文档导航
 
+维护入口：
+
+- [系统架构](docs/ARCHITECTURE.md) — 分层、持久化、模型边界、文献与报告
+- [功能实现 Pipeline 与源码索引](docs/IMPLEMENTATION_PIPELINE.md) — 核心链路与代码入口
+- [多智能体分工](docs/AGENTS.md) — 规划角色与协调策略
+
+专题说明：
+
 - [使用指南](docs/USER_GUIDE.md)
-- [功能实现 Pipeline 与源码索引](docs/IMPLEMENTATION_PIPELINE.md)
-- [系统架构](docs/ARCHITECTURE.md)
 - [项目与分析流程](docs/PRODUCT_FLOW.md)
 - [数据与方法](docs/DATA_AND_METHODS.md)
 - [分析工具目录](docs/SKILLS.md)
 - [动态分析执行](docs/DYNAMIC_ANALYSIS.md)
 - [研究目标与执行恢复](docs/EXECUTION_RECOVERY.md)
 - [研究方法说明](docs/BIOLOGY_METHODS.md)
+- [项目智能分析约定](docs/PROJECT_INTELLIGENCE.md)
+- [BioFlow 上游兼容](docs/BIOFLOW_UPSTREAM.md)
 
 ## 维护与反馈
 

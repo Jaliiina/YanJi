@@ -43,7 +43,7 @@ function time(s: string) {
     minute: "2-digit",
   });
 }
-export function Chart({
+function Chart({
   artifact,
   fallbackUrl,
   title,
@@ -91,18 +91,19 @@ export function ResultCard({
   name,
   onEvidence,
   parameters,
+  onDisplayUpdate,
   onReconfigure,
 }: {
   result: Result;
   name: string;
   onEvidence: (e: Evidence) => void;
   parameters: Parameters;
-  onReconfigure: (p: Parameters) => Promise<void>;
+  onDisplayUpdate?: (p: Parameters) => Promise<void>;
+  onReconfigure?: (p: Parameters) => Promise<void>;
 }) {
   const [preview, setPreview] = useState<Preview | null>(null),
     [viewTable, setViewTable] = useState("");
-  const [editing, setEditing] = useState(false),
-    [settings, setSettings] = useState(parameters),
+  const [settings, setSettings] = useState(parameters),
     [submitting, setSubmitting] = useState(false);
   const pngs = result.artifacts.filter((a) => a.artifact_type === "png");
   return (
@@ -199,9 +200,10 @@ export function ResultCard({
         result.skill !== "custom_analysis" &&
         !result.evidence.some(
           (e) => Object.keys(e.upstream_inputs || {}).length > 0,
-        ) && (
+        ) &&
+        onDisplayUpdate && (
           <details className="details">
-            <summary>调整图表并生成新分析方案</summary>
+            <summary>调整图表展示</summary>
             <div className="form-grid">
               <label>
                 图表标题
@@ -262,16 +264,18 @@ export function ResultCard({
               onClick={async () => {
                 setSubmitting(true);
                 try {
-                  await onReconfigure(settings);
+                  await onDisplayUpdate(settings);
                 } finally {
                   setSubmitting(false);
                 }
               }}
             >
               <RefreshCw size={13} />
-              生成新方案
+              应用样式
             </button>
-            <p className="muted">需要再次确认；原图与原报告会保留。</p>
+            <p className="muted">
+              仅重新渲染图表，不会重新设计方案或重新计算统计。
+            </p>
           </details>
         )}
       {pngs.map((a) => {

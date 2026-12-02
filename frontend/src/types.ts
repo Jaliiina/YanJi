@@ -6,6 +6,7 @@ export interface Entity {
   updated_at: string;
 }
 export interface Dataset extends Entity {
+  parent_version?: string;
   filename: string;
   transformations?: { sheet?: string; operation?: string }[];
   data_type: "taxonomy" | "functional" | "metadata" | "table";
@@ -38,6 +39,7 @@ export interface Artifact extends Entity {
   sha256: string;
 }
 export interface Evidence {
+  citation_number?: number;
   upstream_inputs?: Record<string, unknown>;
   id: string;
   statement: string;
@@ -164,6 +166,8 @@ export interface Plan extends Entity {
   skill_id?: string;
   snapshot?: { datasets: Record<string, string> };
   objective: string;
+  research_theme?: string;
+  intent?: "explicit" | "recommend" | "revise" | "display" | "guided";
   summary: string;
   steps: Step[];
   questions: string[];
@@ -182,7 +186,15 @@ export interface Run extends Entity {
   error?: string;
   snapshot: unknown;
 }
+export interface CitationClaim {
+  text: string;
+  evidence_ids: string[];
+  quote: string;
+  review_status: "pending" | "accepted" | "rejected";
+}
 export interface ReportSection {
+  figure_captions?: Record<string, string>;
+  claims?: CitationClaim[];
   id: string;
   title: string;
   text: string;
@@ -190,6 +202,19 @@ export interface ReportSection {
   artifact_ids: string[];
 }
 export interface Report extends Entity {
+  generation_status?: "complete" | "partial";
+  generation_details?: {
+    body: { status: string };
+    literature: {
+      status: string;
+      retrieved: number;
+      cited: number;
+      queries: string[];
+      gaps: string[];
+    };
+    discussion: { status: string; error: string };
+  };
+  figures?: { artifact_id: string; number: number }[];
   title: string;
   sections: ReportSection[];
   revision: number;
@@ -197,6 +222,7 @@ export interface Report extends Entity {
   stale: boolean;
   ai_status: string;
   ai_warning: string;
+  literature_status?: string;
   run_id: string;
 }
 export interface Message extends Entity {

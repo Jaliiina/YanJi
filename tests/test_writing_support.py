@@ -15,6 +15,10 @@ def test_fixed_and_agent_retrieval_record_actual_actions(project, monkeypatch):
     from yanji import writing_support as w
 
     monkeypatch.setattr(
+        w, "config", lambda: {"kind": "generic", "url": "https://example.org", "kb": ""}
+    )
+
+    monkeypatch.setattr(
         w,
         "search",
         lambda q: [

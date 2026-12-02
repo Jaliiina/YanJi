@@ -31,6 +31,8 @@ class PlanState:
     model_questions: list = field(default_factory=list)
     notes: list = field(default_factory=list)
     trace: list = field(default_factory=list)
+    intent: str = "explicit"
+    prior_theme: str = ""
 
     def log(self, agent: str, action: str, detail: str = ""):
         self.trace.append(TraceEntry(agent, action, detail))

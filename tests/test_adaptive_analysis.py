@@ -600,3 +600,73 @@ def test_cut_off_review_keeps_a_checked_result(input_table, monkeypatch):
     assert result["metrics"]["n_links"] == 0
     assert any("模型审核没有完成" in item for item in result["warnings"])
     assert not any("模型目标审核" in item for item in result["warnings"])
+
+
+@pytest.mark.parametrize(
+    "condition",
+    ["check('r1', True, 'done')", "check(requirement_id='r1', condition=True, detail='done')"],
+)
+def test_constant_success_reports_the_exact_check(condition):
+    with pytest.raises(adaptive.ProgramFailure, match="第 2 行") as error:
+        adaptive.validate_code("value = 1\n" + condition)
+    assert error.value.diagnostic == {"line": 2, "check": condition}
+
+
+def test_explicit_failure_branch_does_not_masquerade_as_success():
+    code = "frame = []\nif len(frame) == 0:\n    check('r1', False, '缺少必要观测')"
+    assert adaptive.validate_code(code) == code
+
+
+def test_codegen_repairs_rejected_source_with_full_context(input_table, monkeypatch):
+    spec = program(input_table).model_copy(update={"code": ""})
+    valid = program(input_table).code
+    # Keep the offending check beyond the old generic-feedback truncation limit.
+    invalid = "# retained context\n" * 450 + "check('r1', True, 'already done')\n"
+    calls = []
+
+    def model(messages, **kwargs):
+        calls.append(list(messages))
+        if len(calls) == 1:
+            return {"code": invalid}
+        assert messages[-2]["role"] == "assistant"
+        assert json.loads(messages[-2]["content"])["code"] == invalid
+        assert "第 451 行" in messages[-1]["content"]
+        assert "check('r1', True" in messages[-1]["content"]
+        assert json.loads(messages[1]["content"])["frozen_spec"] == spec.model_dump(
+            exclude={"code"}
+        )
+        return {"code": valid}
+
+    monkeypatch.setattr(agent, "model_json", model)
+    monkeypatch.setattr(adaptive, "run_isolated", lambda *a, **k: pytest.fail("生成阶段不能执行"))
+    repaired = adaptive.generate(spec, [input_table], "拟合x/y直线")
+    assert len(calls) == 2 and repaired.code == valid
+    assert repaired.model_dump(exclude={"code"}) == spec.model_dump(exclude={"code"})
+    assert spec.code == ""
+
+
+def test_bad_codegen_has_one_bounded_retry_budget_in_planning(input_table, monkeypatch):
+    spec = program(input_table).model_dump()
+    spec["code"] = ""
+    calls = []
+
+    def model(messages, **kwargs):
+        calls.append(messages)
+        if len(calls) == 1:
+            return {
+                "objective": "拟合直线",
+                "summary": "输出实际拟合值。",
+                "steps": [{"id": "s1", "skill": "custom_analysis", "program": spec}],
+            }
+        if len(calls) == 2:
+            return {"approved": True}
+        return {"code": "check('r1', True, 'done')"}
+
+    monkeypatch.setattr(agent, "model_json", model)
+    with pytest.raises(agent.ModelError, match="步骤 s1.*3次修正"):
+        agent.create_plan(
+            input_table["project_id"],
+            ChatRequest(message="拟合x和y的直线并输出预测值", include_report=False),
+        )
+    assert len(calls) == 5  # one plan, one review, three code attempts (not nine)
+    assert not db.list_records("run", input_table["project_id"])

@@ -17,7 +17,7 @@ Flask Blueprint 路由与 Pydantic 请求校验
                     └── 受约束的报告解释编排
 ```
 
-后端模块位于 src/yanji：contracts 定义输入与结果契约；data 处理导入与版本；skills 独立于 HTTP；agent 仅生成计划；worker 管理队列、子进程、取消与缓存；reports 提供报告文档模型和各格式导出；api 处理 HTTP 映射。前端按数据说明、分析设计、快捷工具、结果、报告和连接设置拆分。移除独立聊天侧栏，只保留一个方案认可入口。
+后端模块位于 `src/yanji`：`contracts` 定义输入与结果契约；`data` 处理导入与版本；`skills` 独立于 HTTP；`agent` / `agents` 负责规划编排；`worker` 管理队列、子进程、取消与缓存；`reports` / `report_writing` / `interpretation` 负责报告与证据；`literature` / `pubmed` / `writing_support` 负责文献；`flask_routes` 处理 HTTP 映射。前端按数据说明、分析设计、快捷工具、结果、报告和连接设置拆分。移除独立聊天侧栏，只保留一个方案认可入口。
 
 ## 持久化与升级
 
@@ -47,7 +47,7 @@ SQLAlchemy Record 表保存带类型的版本化 JSON 记录，覆盖 project、
 
 ## 构建和运行
 
-使用 Conda 创建 yj_env（Python 3.12），pip install -r requirements.txt 安装 Python 依赖，npm ci 安装前端依赖。Node 只用于构建前端，python app.py 和 python worker.py 分别启动网页与后台分析。项目不引用 BioFlow 的解释器或服务地址。
+推荐 Python 3.12 虚拟环境与 Node.js 22：`pip install -r requirements.txt`，`npm --prefix frontend ci`。Node 只用于构建前端；`python app.py` 默认同时启动网页与后台 worker，也可用 `YANJI_EXTERNAL_WORKER=1` 拆分。项目不引用 BioFlow 的解释器或服务地址。详细启动步骤见仓库根目录 README。
 
 在开发中运行 npm 的 dev 命令，Vite 将 /api 转发到本地后端。生产模式由 Flask 提供 frontend/dist，未知 API 不回退为 HTML。
 
@@ -55,7 +55,7 @@ SQLAlchemy Record 表保存带类型的版本化 JSON 记录，覆盖 project、
 
 understanding.py 生成字段画像、预填清楚语义，接收人工说明及可审核的模型建议。保存使用事务与修订检查，并保留独立历史记录。方案、Context 和缓存绑定认可时的语义快照。未知输入保持普通表格，显式重新解释后生成新数据版本。
 
-writing_support.py 提供通用和 ai-localbase 两类文献 API 适配；固定与模型检索有独立轨迹和预算终态。加入报告的来源保留片段、内容哈希与来源级别。生成的章节草稿另存 writing_draft，采用仍需显式编辑保存。按需报告入口与检索/起草请求当前同步处理并设超时，生信数值任务继续由持久化后台 worker 执行。
+literature.py 提供本地文献库和段落索引，writing_support.py 编排固定/模型检索与证据约束写作，并保留通用和 ai-localbase 外部适配。文献导入与检索由独立持久化后台消费者执行；章节起草仍同步处理并设超时。来源保留不可变片段、内容哈希与来源级别。生成草稿另存 writing_draft，采用后需编辑保存。详见下文“本地文献工作区”。
 
 ## 动态数据准备（规划器 3.0）
 
@@ -68,3 +68,23 @@ Step.cohort_from 与 SkillParams.preparation 把队列变换纳入执行契约�
 ## 通用程序执行（规划器 4.0）
 
 custom_analysis 使用 AnalysisProgram 明确方法、输入、要求和产物。adaptive.py 负责方案审核、代码生成、静态检查、隔离调度、产物检查、目标审核和有限修复；program_runner.py 是不含应用配置与密钥的计算入口。生成的代码只接收本次输入、输出辅助函数，不接收数据库或模型凭据。worker 取消时终止整个执行进程组，防止嵌套计算遗留。执行失败保留结构化原因。
+
+## 本地文献工作区
+
+`literature.py` 读取配置目录 `YANJI_LITERATURE_DIR`（默认项目同级的“现有文献”），支持现有抓取包的只读 `queue.sqlite3` 元数据及 `raw/` 下的 PMC/JATS XML。解析器处理 OAI-PMH 包装与 XML 命名空间，只提取正文、摘要和表格内容，不把参考文献列表当作正文。源目录不改写；规范化文献与段落快照写入 `runtime/literature.sqlite3`，FTS5 索引提供题名加权检索。相同 DOI/PMID 去重，全文优先于摘要；内容版本进入段落 ID。索引是全工作台共享资料，项目收藏、标签、备注分别用 `project_paper` 记录保存。
+
+文献检索从 HTTP 同步调用改为持久化 `retrieval` 任务，导入为 `literature_import` 任务。主 worker 启动独立文献消费进程，持有单独的进程锁；模型与文献检索不会占用数值计算消费者。支持队列取消、轮次间取消和服务重启中断标记。默认最多八个动作、150 秒预算；外部模型/工具每次另有超时，进行中的请求不能保证立即取消。模型调用失败明确结束并保留已有结果，不暗中改成固定检索。
+
+文献智能体只选 `search/get/finish`（`read` 为读取别名），参数由 `RetrievalAction` 校验。每轮提供研究问题、可选的真实分析结果、候选片段、历史反馈和剩余预算。错误动作反馈后允许有限修正，重复或连续错误会终止。检索状态与未覆盖问题分别保存。固定检索使用同一工具层，搜索后按排序读取最多三篇。中文主题提供常用领域术语映射，智能检索可进一步改写为英文；这不是跨语言语义召回。
+
+报告可从检索结果或阅读页绑定某个原文段落。绑定时保存不可变片段、位置、文献信息、检索 ID、获取时间和内容哈希；后续索引更新不改变旧报告来源。章节起草同时获得研究问题、实际结果与所选文献，输出正文、证据 ID 和论述级 `claims`，文献正文使用稳定的 `[编号]`。检查引用 ID、原文连续片段、论述与正文及编号的对应关系；结构检查失败反馈模型修正一次。语义支持仍以待审核状态展示，人工可确认或标记需修改。修改正文清除旧论述审核关系。结果章节禁止改变现有统计数值，常规整篇润色跳过已有文献引用的章节；文献章节通过证据约束起草流程改写。
+
+Word/PDF 导出保留文献编号、来源列表及原文证据摘录。复现包中的报告快照包含文献证据和论述审核状态。前端新增独立“项目文献”，分析结果页可关联该次运行发起检索，报告页可选原文证据并起草背景/讨论。
+
+## PubMed 在线检索
+
+`pubmed.py` 连接 NCBI E-utilities：`esearch.fcgi` 检索 PMID，`efetch.fcgi`（`db=pubmed`）拉取题录与摘要，开放全文再经 `efetch.fcgi`（`db=pmc`）获取。无需平台文献密钥；可选 `ncbi_email` / `ncbi_api_key`。请求设超时、大小上限、限速与瞬时错误重试；搜索失败明确报错，全文不可用时保留摘要。JATS/OAI XML 与本地导入共用解析器。旧 `europe_pmc` 适配器仍保留，用于历史记录与兼容 `source=europe_pmc`（现路由到 PubMed）。
+
+`LiteratureRequest.source=pubmed` 显式使用在线源，`local` 保持离线检索。`auto` 优先本地；无本地资料且没有配置旧接口时默认使用 PubMed。
+
+在线命中文献保存到共用文献库，后续收藏、阅读、原文引用和报告写作沿用已有接口。读取全文提升同一文献的内容层级，不用后续摘要覆盖全文；仅获取时间变化不改变段落版本。阅读页也可主动请求开放全文。获取失败、非开放访问、没有摘要分别显示，题名不能用作论述证据。

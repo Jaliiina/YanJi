@@ -66,6 +66,7 @@ def test_full_worker_report_edit_and_exports(client, example, monkeypatch, tmp_p
     pid = example["id"]
     plan = short_plan(pid)
     run = confirm_run(pid, RunConfirm(plan_id=plan["id"]))
+    monkeypatch.setattr("yanji.pubmed.search", lambda *a, **k: [])
     with patch("yanji.reports.model_json", return_value={"notes": []}):
         worker.run_one(worker.claim_next())
     completed = db.get(run["id"])
@@ -114,12 +115,22 @@ def test_full_worker_report_edit_and_exports(client, example, monkeypatch, tmp_p
 def test_report_unverified_narrative_falls_back(example, monkeypatch):
     from yanji.reports import create_report
 
+    monkeypatch.setattr("yanji.pubmed.search", lambda *a, **k: [])
     monkeypatch.setattr(
         "yanji.reports.model_json",
         lambda *a, **kw: {"notes": [{"evidence_id": "fake", "text": "编造结论"}]},
     )
     r = create_report(example["id"], "test", "测试", [], agent.snapshot(example["id"]))
     assert r["ai_status"] == "template" and r["ai_warning"]
+    assert r["generation_status"] == "failed"
+    # Failed writing must not invent a finished scientific discussion.
+    assert not any(
+        s["id"] == "discussion" and (s.get("text") or "").strip() for s in r["sections"]
+    )
+    purpose = next(s for s in r["sections"] if s["id"] == "purpose")
+    assert "本研究旨在" not in (purpose.get("text") or "")
+    assert purpose.get("text") in {"", None, "测试"}
+    assert any(s["id"] == "status" for s in r["sections"])
 
 
 def test_live_step_cancel(client, example):
@@ -156,9 +167,10 @@ def test_cancel_active_subprocess(client, example):
     assert not thread.is_alive() and db.get(run["id"])["status"] == "cancelled"
 
 
-def test_stale_report_keeps_user_content(client, example):
+def test_stale_report_keeps_user_content(client, example, monkeypatch):
     from yanji.reports import create_report
 
+    monkeypatch.setattr("yanji.pubmed.search", lambda *a, **k: [])
     with patch("yanji.reports.model_json", return_value={"notes": []}):
         report = create_report(
             example["id"], "stale-test", "研究目标", [], agent.snapshot(example["id"])
@@ -166,7 +178,9 @@ def test_stale_report_keeps_user_content(client, example):
     db.update(example["id"], study={"group_column": None, "independent": False})
     fetched = client.get(f"/api/v1/projects/{example['id']}/reports/{report['id']}").json()
     assert fetched["stale"] is True
-    assert next(s for s in fetched["sections"] if s["id"] == "purpose")["text"] == "研究目标"
+    purpose = next(s for s in fetched["sections"] if s["id"] == "purpose")
+    assert "研究目标" in purpose["text"]
+    assert purpose["title"] == "研究主题"
 
 
 def test_report_polishes_prose_and_keeps_evidence(example, monkeypatch):
@@ -194,27 +208,64 @@ def test_report_polishes_prose_and_keeps_evidence(example, monkeypatch):
         import json
 
         body = json.loads(messages[1]["content"])
-        assert "专业科学编辑" in messages[0]["content"]
-        assert "不得添加" in messages[0]["content"]
-        return {
-            "sections": [
-                {
-                    "id": section["id"],
-                    "text": "本节展示观测到的优势组成，帮助判断样本的主要特征。"
-                    if section["id"] == "result_0"
-                    else section["text"],
-                }
-                for section in body["editable_sections"]
-            ]
-        }
+        if "规划员" in messages[0]["content"]:
+            return {"findings": []}
+        if "资深科研作者" in messages[0]["content"] or "科研作者" in messages[0]["content"]:
+            return {
+                "title": "样本组成特征的描述性研究",
+                "summary": "描述性组成分析已完成，样本主要特征可见。",
+                "sections": [
+                    {
+                        "id": "purpose",
+                        "title": "研究主题",
+                        "text": "本研究围绕样本组成特征开展描述性分析。",
+                        "artifact_ids": [],
+                        "figure_captions": {},
+                        "evidence_ids": [],
+                        "claims": [],
+                    },
+                    {
+                        "id": "methods",
+                        "title": "材料与方法",
+                        "text": "对纳入样本的物种相对丰度进行组成描述。",
+                        "artifact_ids": [],
+                        "figure_captions": {},
+                        "evidence_ids": [],
+                        "claims": [],
+                    },
+                    {
+                        "id": "results",
+                        "title": "主要结果",
+                        "text": "本节展示观测到的优势组成，帮助判断样本的主要特征。",
+                        "artifact_ids": [],
+                        "figure_captions": {},
+                        "evidence_ids": [],
+                        "claims": [],
+                    },
+                    {
+                        "id": "discussion",
+                        "title": "讨论",
+                        "text": "组成结果已描述；本次未挂接外部文献，机制解释证据不足。",
+                        "artifact_ids": [],
+                        "figure_captions": {},
+                        "evidence_ids": [],
+                        "claims": [],
+                    },
+                ],
+                "supplement_note": "完整结果表见分析复现包。",
+            }
+        # Ignore leftover discussion/polish prompts if any appear.
+        return {"findings": body.get("findings", [])}
 
+    monkeypatch.setattr("yanji.pubmed.search", lambda *a, **k: [])
     monkeypatch.setattr("yanji.reports.model_json", writer)
     report = create_report(
         example["id"], "approved-test", "目的", [output], agent.snapshot(example["id"])
     )
     assert report["ai_status"] == "assisted"
-    result = next(s for s in report["sections"] if s["id"] == "result_0")
+    assert "样本组成特征" in report["title"]
+    result = next(s for s in report["sections"] if s["id"] == "results")
     assert "帮助判断样本的主要特征" in result["text"]
-    assert result["evidence_ids"] == ["s1:overview"]
-    assert report["evidence"] == output["evidence"]
-    assert not any(s["id"] == "limitations" for s in report["sections"])
+    assert report.get("literature_status") == "empty"
+    assert next(s for s in report["sections"] if s["id"] == "discussion")["text"]
+    assert report["generation_details"]["pipeline"] == "scientific_dossier_v1"

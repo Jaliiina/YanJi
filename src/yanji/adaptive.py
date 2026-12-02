@@ -22,7 +22,7 @@ from .sample_alignment import (
     harmonize_job_frames,
 )
 
-VERSION = "1.7.0"
+VERSION = "1.7.1"
 RUNTIME_GLOBALS = frozenset(
     {
         "tables",
@@ -168,6 +168,7 @@ def validate_spec(program, datasets, require_code=False, has_upstream=False, ups
     if require_code or program.code:
         validate_code(program.code)
         validate_input_access(program, upstream_aliases)
+        validate_output_access(program)
         declared = {r.id for r in program.requirements}
         for node in ast.walk(ast.parse(program.code)):
             if (
@@ -181,6 +182,32 @@ def validate_spec(program, datasets, require_code=False, has_upstream=False, ups
                 raise ProgramFailure(
                     f"程序引用未知验收ID {node.args[0].value!r}；应使用 {sorted(declared)}"
                 )
+
+
+def validate_output_access(program):
+    """Reject undeclared or mistyped literal outputs before expensive computation."""
+    outputs = {output.name: output.kind for output in program.outputs}
+    for node in ast.walk(ast.parse(program.code)):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in {"emit_table", "emit_chart"}
+        ):
+            continue
+        name = node.args[1] if len(node.args) > 1 else next(
+            (item.value for item in node.keywords if item.arg == "name"), None
+        )
+        # Computed names and control flow remain subject to runtime validation.
+        if not isinstance(name, ast.Constant):
+            continue
+        kind = "table" if node.func.id == "emit_table" else "chart"
+        if not isinstance(name.value, str) or outputs.get(name.value) != kind:
+            raise ProgramFailure(
+                f"第 {node.lineno} 行输出未遵守确认方案：{node.func.id} 的名称 {name.value!r} "
+                f"未声明为 {kind}。允许的输出：{json.dumps(outputs, ensure_ascii=False)}。"
+                "删除未约定的附加输出，或使用对应类型的已约定名称；不能自行增加产物或更改方案。",
+                diagnostic={"line": node.lineno, "output": name.value, "allowed_outputs": outputs},
+            )
 
 
 def validate_input_access(program, upstream_aliases=None):
@@ -295,6 +322,10 @@ def explain_failure(text):
         return "模型回复过长被截断。可修复并继续；已经通过检查的结果会保留。"
     if "修复未产生实际代码变化" in raw:
         return "自动修复没有改动程序，已停止重复执行。需要改方法时，调整方案后重新确认。"
+    if any(marker in raw for marker in (
+        "输出未遵守确认方案", "图表须与确认的方案一致", "结果表名称须与确认的方案一致",
+    )):
+        return "计算程序的产物名称或类型与方案不一致。修复并继续会按已确认的输出约定修正程序。"
     if "隔离计算环境" in raw or "sandbox_apply" in raw:
         return "当前系统不能运行新生成的分析程序。已登记的分析工具仍可使用。"
     if "超过90秒" in raw:
@@ -333,6 +364,10 @@ def generate(program, datasets, objective, feedback="", preparation=(), upstream
             "upstream_tables": observe_frames(frames or {}),
         },
         "previous_code": program.code,
+        "output_protocol": {
+            "allowed_outputs": {output.name: output.kind for output in program.outputs},
+            "rule": "仅输出清单内的产物，名称和类型必须完全一致；没有chart时禁止emit_chart，不能额外生成热图。",
+        },
         "feedback": feedback[:6000],
         "upstream_preparation": [operation.model_dump() for operation in preparation],
         "check_protocol": {
@@ -367,6 +402,7 @@ def generate(program, datasets, objective, feedback="", preparation=(), upstream
             "可用 pd/np/plt，允许导入 numpy/pandas/scipy/matplotlib/skbio/statsmodels/math/statistics/itertools/collections/functools/re；不能安装库。"
             "只能通过 emit_table(DataFrame, 输出name)、emit_chart(matplotlib Figure, 输出name) 保存产物。"
             "emit_table 保留索引；输出的约定 columns 必须是实际列。每个输出name恰好生成一次。"
+            "outputs是完整白名单，不是最低要求：没有chart就不要绘图或调用emit_chart，禁止增加附加产物。"
             "对每项研究要求调用 check(真实requirement_id, 实际布尔条件, '实际检查详情')。同一ID可多次调用，所有条件按AND验收；不许用 check(id,True,...) 冒充验证；"
             "检查分组阈值、样本范围、分组独立排名、所需方法与输出等真实条件。"
             "最后 finish('基于实际结果的结论', metrics={可JSON序列化的有限数值}, warnings=[局限])，禁止 NaN/Infinity。"

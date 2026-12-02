@@ -17,13 +17,20 @@ def needs_graph_repair(run):
     failures = [f for f in run.get("failures", []) if f.get("step_id") in custom]
     if not failures:
         return False
-    return not all(
-        re.search(
+    def local_program_failure(failure):
+        detail = failure.get("detail", "")
+        return re.search(
             r"NameError: name ['\"](?:input_namespaces|__name__)['\"] is not defined",
-            f.get("detail", ""),
-        )
-        for f in failures
-    )
+            detail,
+        ) or any(marker in detail for marker in (
+            "图表须与确认的方案一致",
+            "结果表名称须与确认的方案一致",
+            "输出未遵守确认方案",
+            "sandbox_apply",
+            "隔离计算环境",
+        ))
+
+    return not all(local_program_failure(failure) for failure in failures)
 
 
 def retain_results(previous, revised, results):

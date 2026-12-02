@@ -97,11 +97,10 @@ flowchart LR
 4. **规划与补充**：`src/yanji/agent.py` 的 `create_plan/validate_plan/checks/clarify`，配合 `routing.py`、`clarify.py`、`contracts.py` 和 `skills/registry.py`。
 5. **数据准备与结果绑定**：`src/yanji/preparation.py`、`result_inputs.py`、`skills/context.py`。
 6. **调度与执行**：`src/yanji/worker.py` 的 `claim_next/run_one/execute_step/recover` → `execute.py` → `skills/analysis.py` 或 `adaptive.py/program_runner.py`。
-7. **结果与报告**：`frontend/src/components/Results.tsx`、`ReportEditor.tsx`；后端 `reports.py`、`writing_support.py`。
-8. **持久化与迁移**：`src/yanji/db.py`、`migrations.py`。
+7. **结果与报告**：`frontend/src/components/Results.tsx`、`ReportEditor.tsx`；后端 `reports.py`、`report_writing.py`、`interpretation.py`、`writing_support.py`、`agents/writer.py`。
+8. **文献**：`literature.py`（本地库）、`pubmed.py`（在线检索）、`europe_pmc.py`（兼容读取）。
+9. **持久化与迁移**：`src/yanji/db.py`、`migrations.py`。
 
 ## 5. 实现边界
 
 当前是本地 Flask + React 工作台，后台为 SQLite 持久化队列与单消费者。输入从处理后的表格开始，不包含原始 FASTQ 生信处理流水线。模型参与语义建议、结构化规划、通用程序生成与修复、结果审核和写作；实际数值由登记方法或隔离 Python 程序计算。固定工具入口可在没有模型配置时使用。
-
-本次仅阅读代码并制作说明图，没有修改业务逻辑，也没有通过真实模型、真实文献服务或科研数据验证分析结论。

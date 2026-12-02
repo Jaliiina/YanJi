@@ -567,8 +567,18 @@ def guided(request, project_id):
             else:
                 step.cohort_from = steps[0].id
                 step.depends_on = [steps[0].id]
+    from .research_context import classify_intent, is_meta_objective
+
+    intent = classify_intent(request.message, request.mode)
+    objective = (
+        "数据概览与描述性分析"
+        if is_meta_objective(request.message)
+        else request.message
+    )
     return AnalysisPlan(
-        objective=request.message,
+        objective=objective,
+        research_theme=objective,
+        intent=intent if intent != "explicit" else "guided",
         summary="使用已验证的分析工具完成任务，计算结束后生成可核查报告。"
         if request.include_report
         else "执行数据检查与所选工具，生成结果表和图表。",

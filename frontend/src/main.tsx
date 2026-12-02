@@ -1,5 +1,6 @@
 import {
   Activity,
+  BookOpen,
   ChevronRight,
   Database,
   Download,
@@ -39,8 +40,16 @@ import { DatasetPanel, UploadPanel } from "./components/DataWorkspace";
 import { ReportEditor } from "./components/ReportEditor";
 import { ProjectPage } from "./pages/ProjectPage";
 import { ProjectForm } from "./components/ProjectForm";
+import { LiteraturePanel } from "./components/LiteraturePanel";
 import { SettingsPanel } from "./components/SettingsPanel";
-type Tab = "project" | "overview" | "data" | "analysis" | "report" | "skills";
+type Tab =
+  | "project"
+  | "overview"
+  | "data"
+  | "analysis"
+  | "report"
+  | "skills"
+  | "literature";
 const defaults: Parameters = {
   rank: "species",
   top_n: 15,
@@ -208,7 +217,7 @@ function App() {
         dataset_ids: datasetIds || detail?.datasets.map((d) => d.id),
         ...(study ? { study } : {}),
         parameters:
-          mode === "agent"
+          mode === "agent" || mode === "recommend"
             ? Object.fromEntries(
                 Object.entries(parameters).filter(
                   ([key, value]) =>
@@ -322,6 +331,7 @@ function App() {
                 [
                   ["project", Folder, "项目概览"],
                   ["data", Database, "项目文件"],
+                  ["literature", BookOpen, "项目文献"],
                   ["overview", Activity, "开始分析"],
                   ["analysis", Layers3, "研究成果"],
                 ] as const
@@ -485,6 +495,22 @@ function App() {
                     <OverviewPage key={detail.id} {...pageProps} />
                   )}
                   {tab === "data" && <DataPage {...pageProps} />}
+                  {tab === "literature" && (
+                    <>
+                      <div className="page-heading">
+                        <h1>项目文献</h1>
+                        <p className="muted">
+                          本项目的科学证据中心：收藏、阅读并追溯报告引用。
+                        </p>
+                      </div>
+                      <LiteraturePanel
+                        key={detail.id}
+                        pid={detail.id}
+                        standalone
+                        report={latestReport}
+                      />
+                    </>
+                  )}
                   {tab === "analysis" && <AnalysisPage {...pageProps} />}
                   {tab === "report" && (
                     <>
@@ -510,7 +536,12 @@ function App() {
                       ) : (
                         <div className="writing-start">
                           <FileText size={34} />
-                          <h2>把研究结果整理成报告</h2>
+                          <h2>生成完整研究报告</h2>
+                          <p className="muted">
+                            一次生成研究主题、已执行方案、图文结果和文献支持的结果解读。
+                            系统会自动检索并筛选文献，在正文用 [1][2] 标注引用。
+                            检索、写作与核查可能需要数分钟。
+                          </p>
                           {currentRun?.status === "completed" ? (
                             <button
                               className="primary"
@@ -525,8 +556,8 @@ function App() {
                               }
                             >
                               {busy === "report"
-                                ? "正在整理…"
-                                : "使用本次结果生成报告"}
+                                ? "正在检索文献并生成报告…"
+                                : "生成完整研究报告"}
                             </button>
                           ) : (
                             <button
@@ -660,10 +691,42 @@ function App() {
           onClose={() => setEvidence(null)}
         >
           <p className="evidence-statement">{evidence.statement}</p>
-          <h3>计算结果</h3>
-          <pre>{JSON.stringify(evidence.values, null, 2)}</pre>
-          <h3>参数</h3>
-          <pre>{JSON.stringify(evidence.parameters, null, 2)}</pre>
+          {evidence.parameters?.source === "literature" ? (
+            <>
+              <p>
+                {String(evidence.values.level || "")} ·{" "}
+                {String(evidence.values.location || "")}
+              </p>
+              <blockquote className="literature-quote">
+                {String(evidence.values.snippet || "")}
+              </blockquote>
+              {evidence.values.url && (
+                <a
+                  href={String(evidence.values.url)}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  打开文献来源 ↗
+                </a>
+              )}
+              <details className="details">
+                <summary>来源与检索记录</summary>
+                <p>
+                  DOI：{String(evidence.values.doi || "未提供")} · PMID：
+                  {String(evidence.values.pmid || "未提供")}
+                </p>
+                <p>检索记录：{String(evidence.values.retrieval_id || "")}</p>
+                <p>内容校验：{String(evidence.values.content_sha256 || "")}</p>
+              </details>
+            </>
+          ) : (
+            <>
+              <h3>计算结果</h3>
+              <pre>{JSON.stringify(evidence.values, null, 2)}</pre>
+              <h3>参数</h3>
+              <pre>{JSON.stringify(evidence.parameters, null, 2)}</pre>
+            </>
+          )}
           <div className="template-row">
             {evidence.artifact_ids.map((id) => (
               <a className="secondary" href={artifactUrl(id)} download key={id}>

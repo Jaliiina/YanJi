@@ -60,14 +60,13 @@ def test_different_projects_produce_different_real_results(client, project):
     assert description["fields"][0]["name"] == "Calcium"
 
 
-def test_focused_request_rejects_kitchen_sink(example, monkeypatch):
-    from yanji.project_context import describe
-
-    assert describe(example["id"])["contains_example_data"]
-    wrong = agent.guided(ChatRequest(message="概览", mode="comparison"), example["id"]).model_dump()
+def test_focused_request_rejects_kitchen_sink(project, monkeypatch):
+    pid = project["id"]
+    study(pid)
+    wrong = agent.guided(ChatRequest(message="概览", mode="comparison"), pid).model_dump()
     monkeypatch.setattr(agent, "model_json", lambda messages: wrong)
-    with pytest.raises(agent.ModelError, match="taxa_association"):
-        agent.create_plan(example["id"], ChatRequest(message="分析钙水平与菌群丰度的关系"))
+    with pytest.raises(agent.ModelError, match="关联|相关"):
+        agent.create_plan(pid, ChatRequest(message="分析钙水平与菌群丰度的关系"))
 
 
 def test_model_questions_remain_blocking(project, monkeypatch):

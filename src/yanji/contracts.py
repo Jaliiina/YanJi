@@ -228,11 +228,13 @@ class ResearchDesign(StrictModel):
 
 class AnalysisPlan(StrictModel):
     objective: str = Field(min_length=1, max_length=8000)
+    research_theme: str = Field(default="", max_length=500)
     summary: str = Field(max_length=3000)
     steps: list[Step] = Field(min_length=1, max_length=12)
     questions: list[str] = Field(default_factory=list, max_length=8)
     clarifications: list[Clarification] = Field(default_factory=list, max_length=8)
     research_design: ResearchDesign | None = None
+    intent: Literal["explicit", "recommend", "revise", "display", "guided"] = "explicit"
 
 
 class ClarificationAnswer(StrictModel):
@@ -262,9 +264,20 @@ class ChatRequest(StrictModel):
     study: StudyConfig | None = None
     include_report: bool = True
     message: str = Field(min_length=1, max_length=8000)
-    mode: Literal["agent", "overview", "comparison", "contribution", "skill"] = "agent"
+    mode: Literal["agent", "overview", "comparison", "contribution", "skill", "recommend"] = (
+        "agent"
+    )
     parameters: SkillParams = Field(default_factory=SkillParams)
     skill_id: str | None = None
+
+
+class DisplayUpdate(StrictModel):
+    """Chart display changes that must not re-plan or re-confirm analysis."""
+
+    title: str = Field(default="", max_length=150)
+    palette: Literal["forest", "ocean", "earth"] = "forest"
+    top_n: int = Field(default=15, ge=1, le=30)
+    group_order: list[str] = []
 
 
 class RunConfirm(StrictModel):
@@ -291,12 +304,23 @@ class MeaningRequest(StrictModel):
     description: str = Field(min_length=1, max_length=8000)
 
 
+class CitationClaim(StrictModel):
+    text: str = Field(max_length=20000)
+    evidence_ids: list[str] = Field(max_length=20)
+    quote: str = Field(max_length=6000)
+    review_status: Literal["pending", "accepted", "rejected"] = "pending"
+
+
 class ReportSection(StrictModel):
     id: str
     title: str = Field(max_length=200)
     text: str = Field(max_length=20000)
     evidence_ids: list[str] = []
     artifact_ids: list[str] = []
+    figure_captions: dict[str, str] = Field(default_factory=dict)
+    claims: list[CitationClaim] = Field(default_factory=list, max_length=100)
+    # Optional UI/generation marker; stripped on save when absent from older clients.
+    unwritten: bool = False
 
 
 class ReportUpdate(StrictModel):

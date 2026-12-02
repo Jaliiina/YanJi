@@ -209,6 +209,7 @@ def test_task_report_not_stale_after_unrelated_upload(client, project, monkeypat
         ChatRequest(message="体检", mode="skill", skill_id="data_check", dataset_ids=[d["id"]]),
     )
     run = confirm_run(pid, RunConfirm(plan_id=p["id"]))
+    monkeypatch.setattr("yanji.pubmed.search", lambda *a, **k: [])
     monkeypatch.setattr("yanji.reports.model_json", lambda *a, **kw: {"notes": []})
     report = create_report(pid, run["id"], "体检", [], run["snapshot"])
     data.import_bytes(pid, "b.csv", b"sample_id,age\n003,10\n004,11", ImportOptions())

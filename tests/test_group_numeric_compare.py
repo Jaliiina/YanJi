@@ -7,6 +7,7 @@ from yanji import agent, db
 from yanji.contracts import ChatRequest, ImportOptions, RunConfirm
 from yanji.data import import_bytes
 from yanji.flask_routes import confirm_run
+from yanji.routing import resolve_group_numeric
 from yanji.worker import run_one
 
 
@@ -28,9 +29,18 @@ def clinical(pid):
     )
 
 
-def test_sex_zinc_routes_to_group_numeric_compare(project):
+def _planned_group_numeric(pid, message, include_report=False):
+    datasets = db.list_records("dataset", pid)
+    plan = resolve_group_numeric(message, datasets, include_report)
+    assert plan is not None
+    return plan.model_dump()
+
+
+def test_sex_zinc_routes_to_group_numeric_compare(project, monkeypatch):
     pid = project["id"]
     clinical(pid)
+    body = _planned_group_numeric(pid, "男女的zn含量组间差异是否显著")
+    monkeypatch.setattr(agent, "model_json", lambda _messages: body)
     plan = agent.create_plan(
         pid,
         ChatRequest(
@@ -51,9 +61,11 @@ def test_sex_zinc_routes_to_group_numeric_compare(project):
     assert result["metrics"]["p"] < 0.05
 
 
-def test_age_sex_association_uses_group_compare(project):
+def test_age_sex_association_uses_group_compare(project, monkeypatch):
     pid = project["id"]
     clinical(pid)
+    body = _planned_group_numeric(pid, "分析年龄与性别的相关性")
+    monkeypatch.setattr(agent, "model_json", lambda _messages: body)
     plan = agent.create_plan(
         pid,
         ChatRequest(message="分析年龄与性别的相关性", include_report=False),
@@ -68,9 +80,6 @@ def test_age_sex_association_uses_group_compare(project):
 def test_group_numeric_compare_rejects_distribution_substitute(project, monkeypatch):
     pid = project["id"]
     clinical(pid)
-    import yanji.routing as routing
-
-    monkeypatch.setattr(routing, "resolve_group_numeric", lambda *_a, **_k: None)
 
     def fake(_messages):
         return {
@@ -105,6 +114,8 @@ def test_group_numeric_compare_rejects_distribution_substitute(project, monkeypa
 def test_revise_replans_with_instruction(project, monkeypatch):
     pid = project["id"]
     clinical(pid)
+    first_body = _planned_group_numeric(pid, "男女的zn含量组间差异是否显著")
+    monkeypatch.setattr(agent, "model_json", lambda _messages: first_body)
     first = agent.create_plan(
         pid,
         ChatRequest(message="男女的zn含量组间差异是否显著", include_report=False),

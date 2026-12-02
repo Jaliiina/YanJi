@@ -8,19 +8,55 @@ from xml.sax.saxutils import escape
 
 from . import db
 from .agent import model_json
-from .agents.writer import polish
 from .config import FONT, ROOT, runtime_root
+from .discussion import WRITING_VERSION
 
 
-def create_report(project_id, run_id, objective, results, snapshot):
+def create_report(project_id, run_id, objective, results, snapshot, plan=None):
     existing = next(
         (r for r in db.list_records("report", project_id) if r["run_id"] == run_id), None
     )
     if existing:
         return existing
+    values = compose_report(project_id, run_id, objective, results, snapshot, plan=plan)
+    return db.create("report", project_id, **values)
+
+
+def compose_report(project_id, run_id, objective, results, snapshot, plan=None, writer_model=None):
+    """Author a scientific report from analysis evidence — not a skill-log template."""
+    writer_model = writer_model or model_json
+    from .interpretation import (
+        extract_findings,
+        figure_manifest,
+        finalize_citations,
+        literature_bundle,
+        plan_interpretation,
+        result_contexts,
+        retrieve_discussion_literature,
+    )
+    from .report_writing import (
+        build_dossier,
+        incomplete_report,
+        write_scientific_report,
+    )
+    from .research_context import is_meta_objective, research_theme
+
     project = db.get(project_id, "project")
+    if not plan:
+        try:
+            plan = db.get(run_id, "run").get("plan") or {}
+        except KeyError:
+            plan = {}
+    objective = research_theme(
+        message=objective or "",
+        intent=(plan or {}).get("intent") or "explicit",
+        plan=plan,
+        prior_theme=(plan or {}).get("research_theme") or "",
+    )
+    if is_meta_objective(objective):
+        objective = (plan or {}).get("summary") or project.get("name") or "研究报告"
+
     evidence = [e for r in results for e in r.get("evidence", [])]
-    methods = list(dict.fromkeys(r["method"] for r in results if r.get("method")))
     warnings = list(
         dict.fromkeys(
             w
@@ -43,73 +79,221 @@ def create_report(project_id, run_id, objective, results, snapshot):
     )
     if project.get("synthetic"):
         provenance = "合成示例，不能作为真实研究发现。\n" + provenance
-    sections = [
-        {
-            "id": "inputs",
-            "title": "本次分析的数据来源",
-            "text": provenance,
-            "evidence_ids": [],
-            "artifact_ids": [],
-        },
-        {
-            "id": "purpose",
-            "title": "研究目的",
-            "text": objective,
-            "evidence_ids": [],
-            "artifact_ids": [],
-        },
-        {
-            "id": "methods",
-            "title": "数据与方法",
-            "text": "\n".join(methods),
-            "evidence_ids": [],
-            "artifact_ids": [],
-        },
-    ]
-    for i, r in enumerate(results):
-        artifacts = [a["id"] for a in r.get("artifacts", []) if a["artifact_type"] == "png"]
-        ids = [e["id"] for e in r.get("evidence", [])]
-        sections.append(
-            {
-                "id": f"result_{i}",
-                "title": __import__("yanji.skills.registry", fromlist=["CATALOG"])
-                .CATALOG[r["skill"]]
-                .name,
-                "text": r["summary"],
-                "evidence_ids": ids,
-                "artifact_ids": artifacts,
-            }
-        )
-    sections += [
-        {
-            "id": "limitations",
-            "title": "结果解读与局限",
-            "text": "\n".join(warnings),
-            "evidence_ids": [],
-            "artifact_ids": [],
-        },
-        {
-            "id": "reproduction",
-            "title": "复现信息",
-            "text": f"运行编号：{run_id}\n随机种子与参数见复现包。计算与绘图可独立于模型重跑。",
-            "evidence_ids": [],
-            "artifact_ids": [],
-        },
-    ]
-    sections, ai_status, ai_warning = polish(objective, sections, evidence, results, model_json)
-    sections = [s for s in sections if s["id"] != "limitations" or s["text"].strip()]
-    return db.create(
-        "report",
-        project_id,
-        run_id=run_id,
-        title=project["name"] + " · " + objective[:65],
-        sections=sections,
-        evidence=evidence,
-        snapshot=snapshot,
-        revision=1,
-        ai_status=ai_status,
-        ai_warning=ai_warning,
+
+    dataset_fields = []
+    for dataset_id in snapshot.get("datasets", {}).values():
+        try:
+            dataset = db.get(dataset_id, "dataset")
+        except KeyError:
+            continue
+        understanding = dataset.get("understanding") or {}
+        if understanding:
+            dataset_fields.append(
+                {
+                    "id": dataset_id,
+                    "understanding": understanding,
+                    "fields": understanding.get("fields", []),
+                }
+            )
+    study_context = {
+        "study": snapshot.get("study", {}),
+        "data_dictionary": snapshot.get("understanding", {}),
+        "datasets": dataset_fields,
+    }
+    findings = extract_findings(
+        results, project_id, objective=objective, plan=plan, study_context=study_context, limit=12
     )
+    contexts = result_contexts(results, project_id)
+    findings = plan_interpretation(findings, contexts, objective, writer_model)
+    literature_items, retrieval, literature_warnings = retrieve_discussion_literature(
+        project_id, objective, findings, writer_model, plan=plan
+    )
+    literature_evidence, references = literature_bundle(literature_items, retrieval)
+    evidence = evidence + literature_evidence
+    figures = figure_manifest(results, findings)
+
+    dossier = build_dossier(
+        project=project,
+        objective=objective,
+        plan=plan,
+        results=results,
+        findings=findings,
+        contexts=contexts,
+        figures=figures,
+        study_context=study_context,
+        literature_evidence=literature_evidence,
+        provenance=provenance,
+        warnings=warnings,
+        run_id=run_id,
+    )
+    draft, write_error = write_scientific_report(dossier, writer_model)
+    ai_warning = "；".join(filter(None, [*literature_warnings, write_error]))
+
+    if draft is None:
+        # Honest incomplete document: keep analysis + retrieved literature available,
+        # but never splice skill summaries into a fake finished paper.
+        incomplete = incomplete_report(objective, provenance, run_id, write_error)
+        sections = incomplete["sections"]
+        title = project["name"] + " · " + incomplete["title"]
+        ai_status = "template"
+        body_status = "failed"
+        discussion_status = "failed"
+        discussion_empty = True
+        cited_count = 0
+        generation_status = "partial" if literature_evidence else "failed"
+    else:
+        sections = list(draft["sections"])
+        if draft.get("summary"):
+            sections.insert(
+                0,
+                {
+                    "id": "key_findings",
+                    "title": "摘要",
+                    "text": draft["summary"],
+                    # Keep the abstract free of evidence chips; citations belong in body sections.
+                    "evidence_ids": [],
+                    "artifact_ids": [],
+                    "figure_captions": {},
+                    "claims": [],
+                },
+            )
+        # Append references only for papers actually cited after finalize.
+        if literature_evidence:
+            sections.append(references)
+        # Provenance appendix — not the scientific body.
+        if draft.get("supplement_note"):
+            sections.append(
+                {
+                    "id": "supplement",
+                    "title": "补充材料说明",
+                    "text": draft["supplement_note"],
+                    "evidence_ids": [],
+                    "artifact_ids": [],
+                    "figure_captions": {},
+                    "claims": [],
+                }
+            )
+        if warnings:
+            # Only keep limitations if the model did not already write one.
+            if not any(s["id"] == "limitations" or "局限" in s.get("title", "") for s in sections):
+                sections.append(
+                    {
+                        "id": "limitations",
+                        "title": "局限与说明",
+                        "text": "\n".join(warnings),
+                        "evidence_ids": [],
+                        "artifact_ids": [],
+                        "figure_captions": {},
+                        "claims": [],
+                    }
+                )
+        sections.extend(
+            [
+                {
+                    "id": "inputs",
+                    "title": "附录：数据来源",
+                    "text": provenance,
+                    "evidence_ids": [],
+                    "artifact_ids": [],
+                    "figure_captions": {},
+                    "claims": [],
+                },
+                {
+                    "id": "reproduction",
+                    "title": "附录：复现信息",
+                    "text": f"运行编号：{run_id}\n完整结果表、中间矩阵与参数见分析复现包。",
+                    "evidence_ids": [],
+                    "artifact_ids": [],
+                    "figure_captions": {},
+                    "claims": [],
+                },
+            ]
+        )
+        title = project["name"] + " · " + draft["title"][:65]
+        ai_status = "assisted"
+        body_status = "complete"
+        sections, evidence = finalize_citations(sections, evidence)
+        references_used = next((s for s in sections if s["id"] == "references"), {})
+        cited_count = len(references_used.get("evidence_ids", []))
+        discussion_empty = not any(
+            s.get("id") == "discussion" or "讨论" in s.get("title", "") or "解读" in s.get("title", "")
+            for s in sections
+            if str(s.get("text") or "").strip()
+        )
+        discussion_status = "failed" if discussion_empty else "complete"
+        generation_status = (
+            "complete"
+            if body_status == "complete" and discussion_status == "complete"
+            else "partial"
+        )
+        if literature_evidence and not cited_count:
+            ai_warning = "；".join(
+                filter(
+                    None,
+                    [
+                        ai_warning,
+                        "已检索到候选文献，但正文未形成通过核对的引用；可基于现有结果重新生成报告。",
+                    ],
+                )
+            )
+        elif not literature_evidence:
+            ai_warning = "；".join(
+                filter(
+                    None,
+                    [
+                        ai_warning,
+                        "未找到足够相关的文献证据，讨论未写入引用；可补充收藏文献后重新生成。",
+                    ],
+                )
+            )
+
+    if draft is None:
+        sections, evidence = finalize_citations(sections, evidence)
+
+    return {
+        "run_id": run_id,
+        "title": title,
+        "sections": sections,
+        "evidence": evidence,
+        "snapshot": snapshot,
+        "revision": 1,
+        "ai_status": ai_status,
+        "writing_version": WRITING_VERSION,
+        "ai_warning": ai_warning,
+        "findings": findings,
+        "figures": figures,
+        "literature_retrieval_id": retrieval["id"],
+        "literature_status": "attached" if literature_evidence else "empty",
+        "discussion_literature_ids": [e["id"] for e in literature_evidence],
+        "selected_figure_ids": [
+            aid
+            for s in sections
+            for aid in s.get("artifact_ids") or []
+        ],
+        "generation_status": generation_status,
+        "generation_details": {
+            "body": {"status": body_status},
+            "literature": {
+                "status": "cited"
+                if cited_count
+                else "available"
+                if literature_evidence
+                else "no_relevant_evidence",
+                "retrieved": len(literature_evidence),
+                "cited": cited_count,
+                "retrieval_id": retrieval["id"],
+                "queries": retrieval.get("request", {}).get("queries", []),
+                "gaps": retrieval.get("gaps", []),
+                "project_library": retrieval.get("request", {}).get("project_library_ids", []),
+            },
+            "discussion": {
+                "status": discussion_status,
+                "error": write_error if draft is None else "",
+                "unwritten": discussion_empty,
+            },
+            "pipeline": "scientific_dossier_v1",
+        },
+    }
 
 
 def artifact_path(artifact_id, project_id):
@@ -133,29 +317,69 @@ def result_table(report, section_id):
 
     index = int(section_id.split("_")[-1])
     result = db.get(report["run_id"], "run")["results"][index]
-    artifact = next((a for a in result.get("artifacts", []) if a["artifact_type"] == "table"), None)
+    import re
+    artifact = None
+    for candidate in result.get("artifacts", []):
+        if candidate.get("artifact_type") != "table":
+            continue
+        title = (candidate.get("title") or "") + " " + (candidate.get("filename") or "")
+        if re.search(r"距离|distance|矩阵|matrix|pairwise|similarity|中间|raw|audit", title, re.I):
+            continue
+        artifact = candidate
+        break
     if not artifact:
         return None
     table = pd.read_csv(
         artifact_path(artifact["id"], report["project_id"]),
         sep="\t",
-        nrows=8,
+        nrows=200,
         keep_default_na=False,
     )
     if table.columns[0] == "ID" and "文件" in table:
         table = table.drop(columns=["ID"])
     labels = [
         c
-        for c in ["feature", "pathway", "species_key", "variable", "field", "文件", "metric"]
+        for c in [
+            "feature",
+            "species",
+            "taxon",
+            "species_name",
+            "gene",
+            "protein",
+            "metal",
+            "compound",
+            "analyte",
+            "exposure",
+            "pathway",
+            "species_key",
+            "predictor",
+            "atec_score",
+            "outcome",
+            "variable",
+            "field",
+            "文件",
+            "metric",
+        ]
         if c in table
     ]
-    labels = labels[:2] if "pathway" in labels and "species_key" in labels else labels[:1]
+    labels = (
+        labels[:2]
+        if (
+            ("pathway" in labels and "species_key" in labels)
+            or "atec_score" in labels
+            or "outcome" in labels
+        )
+        else labels[:1]
+    )
     if not labels:
         labels = [table.columns[0]]
     preferred = [
         c
         for c in [
             "rho",
+            "rho_adjusted",
+            "rho_raw",
+            "effect",
             "n",
             "p",
             "q",
@@ -170,16 +394,30 @@ def result_table(report, section_id):
         if c in table and c not in labels
     ]
     columns = labels + (
-        preferred[:4] if preferred else [c for c in table.columns if c not in labels][:4]
+        preferred[: 6 if "rho_adjusted" in preferred else 4]
+        if preferred
+        else [c for c in table.columns if c not in labels][:4]
     )
+    from .interpretation import correction_context
+
+    if correction_context(result) == "none" and "q" in columns and "p" in columns:
+        columns.remove("q")
     table = table[columns]
     names = {
         "rho": "Spearman rho",
+        "rho_adjusted": "调整后相关系数",
+        "rho_raw": "未调整相关系数",
+        "metal": "金属",
+        "compound": "化合物",
+        "analyte": "检测指标",
+        "exposure": "暴露指标",
+        "effect": "效应量",
+        "predictor": "分析指标",
         "n": "有效样本",
         "median_a": "组 A 中位数",
         "median_b": "组 B 中位数",
         "p": "p 值",
-        "q": "BH q 值",
+        "q": "校正后 q 值",
         "statistic": "统计量",
         "ID": "条目",
         "feature": "特征",
@@ -187,11 +425,20 @@ def result_table(report, section_id):
         "test": "检验",
         "pathway": "通路",
         "species_key": "菌种",
+        "species": "菌种",
+        "taxon": "分类单元",
+        "species_name": "菌种",
+        "gene": "基因",
+        "protein": "蛋白",
+        "atec_score": "ATEC维度",
+        "outcome": "结局指标",
         "species_rho": "菌种 rho",
         "pathway_rho": "通路 rho",
         "species_q": "菌种 BH q 值",
         "pathway_q": "通路 BH q 值",
     }
+    # Body excerpts stay short; full tables live in the reproduction package.
+    table = table.head(15)
     rows = [[names.get(str(c), str(c)) for c in table.columns]]
     for _, row in table.iterrows():
         cells = []
@@ -208,6 +455,40 @@ def result_table(report, section_id):
                 cells.append((label(text) if str(table.columns[j]) in labels else text)[:90])
         rows.append(cells)
     return rows
+
+
+def evidence_label(report, ids):
+    by_id = {e["id"]: e for e in report["evidence"]}
+    return "；".join(
+        f"[{by_id[eid]['citation_number']}] {by_id[eid]['statement']}"
+        if by_id.get(eid, {}).get("citation_number")
+        else eid
+        for eid in ids
+    )
+
+
+def literature_excerpt(e):
+    v = e["values"]
+    return (
+        f"[{e.get('citation_number', '?')}] {e['statement']}\n"
+        f"来源：{v.get('url', '')}\n位置：{v.get('location', '未提供')} · {v.get('level', '')}\n"
+        f"原文：{v.get('snippet', '')}\n"
+        f"片段 SHA256：{v.get('content_sha256', '')}"
+    )
+
+
+def figure_caption(report, section, aid):
+    figures = report.get("figures") or [
+        {"artifact_id": identifier, "number": i + 1}
+        for i, identifier in enumerate(
+            dict.fromkeys(
+                identifier for s in report["sections"] for identifier in s.get("artifact_ids", [])
+            )
+        )
+    ]
+    number = next((f["number"] for f in figures if f["artifact_id"] == aid), None)
+    text = section.get("figure_captions", {}).get(aid) or db.get(aid)["title"]
+    return (f"图 {number}：" if number else "") + text
 
 
 def export_docx(report, path):
@@ -239,16 +520,12 @@ def export_docx(report, path):
     document.styles["Normal"].paragraph_format.line_spacing = 1.4
     document.styles["Title"].font.color.rgb = RGBColor(0, 0, 0)
     document.add_paragraph(report["title"], "Title")
-    document.add_paragraph("研迹 · 微生物组研究报告")
+    document.add_paragraph("研迹 · 研究报告")
     for entry in report["sections"]:
         document.add_heading(entry["title"], level=1)
         for line in entry["text"].splitlines():
             if line.strip():
                 document.add_paragraph(line)
-        if entry["evidence_ids"]:
-            p = document.add_paragraph("依据：" + "；".join(entry["evidence_ids"]))
-            for run in p.runs:
-                run.font.size = Pt(8)
         table_rows = result_table(report, entry["id"])
         if table_rows:
             table = document.add_table(rows=1, cols=len(table_rows[0]))
@@ -296,11 +573,7 @@ def export_docx(report, path):
                     width = min(6.2, 6.7 * image.width / image.height)
                 document.add_picture(str(pth), width=Inches(width))
                 document.paragraphs[-1].paragraph_format.keep_with_next = True
-                document.add_paragraph(db.get(aid)["title"], style="Caption")
-    # Append checked machine-readable facts as a human-readable appendix.
-    document.add_heading("证据索引", level=1)
-    for e in report["evidence"]:
-        document.add_paragraph(e["id"] + "  " + e["statement"])
+                document.add_paragraph(figure_caption(report, entry, aid), style="Caption")
     document.save(path)
     _embed_font(path)
 
@@ -403,7 +676,7 @@ def export_pdf(report, path):
     )
     story = [
         Paragraph(escape(report["title"]), title),
-        Paragraph("研迹 · 微生物组研究报告", caption),
+        Paragraph("研迹 · 研究报告", caption),
         Spacer(1, 14),
     ]
     for entry in report["sections"]:
@@ -411,8 +684,6 @@ def export_pdf(report, path):
         for text in entry["text"].splitlines():
             if text.strip():
                 story.append(Paragraph(escape(text), normal))
-        if entry["evidence_ids"]:
-            story.append(Paragraph(escape("依据：" + "；".join(entry["evidence_ids"])), caption))
         table_rows = result_table(report, entry["id"])
         if table_rows:
             from reportlab.platypus import Table, TableStyle
@@ -455,13 +726,10 @@ def export_pdf(report, path):
                     KeepTogether(
                         [
                             Image(str(image), width=width, height=height),
-                            Paragraph(escape(db.get(aid)["title"]), caption),
+                            Paragraph(escape(figure_caption(report, entry, aid)), caption),
                         ]
                     )
                 )
-    story.append(Paragraph("证据索引", heading))
-    for e in report["evidence"]:
-        story.append(Paragraph(escape(e["id"] + "  " + e["statement"]), normal))
 
     def footer(canvas, doc):
         canvas.setFont("YanJi", 8)

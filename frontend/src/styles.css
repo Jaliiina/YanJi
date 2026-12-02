@@ -1378,6 +1378,22 @@ tbody tr:last-child td {
   white-space: pre-wrap;
   font-size: 15px;
   line-height: 1.95;
+  color: #1f2a24;
+  margin: 0 0 1.05em;
+}
+.report-section .report-text:last-of-type {
+  margin-bottom: 0;
+}
+.report-section .evidence-trace {
+  margin-top: 10px;
+}
+.report-section .evidence-trace > summary {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.report-section .evidence-trace .evidence-buttons {
+  margin-top: 8px;
 }
 .report-section textarea {
   min-height: 170px;
@@ -2698,4 +2714,91 @@ tbody tr:last-child td {
 }
 .danger-button:hover {
   background: #873728;
+}
+
+/* Project literature and paragraph-level evidence */
+.literature-body > section {
+  margin: 22px 0;
+}
+.literature-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  padding: 16px;
+  background: #edf3ee;
+  border-radius: 10px;
+}
+.literature-item {
+  overflow-wrap: anywhere;
+}
+.literature-item > p {
+  white-space: pre-wrap;
+  line-height: 1.7;
+}
+.literature-step,
+.literature-passage {
+  border-bottom: 1px solid #dde5df;
+  padding: 16px 0;
+}
+.literature-step > span {
+  margin-left: 12px;
+  color: #64746b;
+}
+.literature-reader {
+  width: min(980px, 96vw);
+  max-height: 90vh;
+  overflow: auto;
+}
+.literature-reader > .section-title {
+  align-items: flex-start;
+}
+.literature-reader h2 {
+  line-height: 1.5;
+}
+.literature-passage p {
+  white-space: pre-wrap;
+  line-height: 1.8;
+}
+.literature-notes {
+  display: grid;
+  gap: 12px;
+  margin: 20px 0;
+  padding: 16px;
+  background: #f4f6f2;
+  border-radius: 10px;
+}
+.literature-notes label {
+  display: grid;
+  gap: 6px;
+}
+.literature-quote {
+  margin: 14px 0;
+  padding: 14px 18px;
+  border-left: 3px solid #78917d;
+  background: #f4f6f2;
+  white-space: pre-wrap;
+  line-height: 1.8;
+}
+.inline-citation {
+  display: inline;
+  border: 0;
+  padding: 0 3px;
+  color: #286c58;
+  background: #edf5ee;
+  font-size: inherit;
+  vertical-align: baseline;
+}
+@media (max-width: 760px) {
+  .literature-query {
+    flex-wrap: wrap;
+  }
+  .literature-query input {
+    min-width: 100%;
+  }
+  .literature-body .section-title {
+    flex-wrap: wrap;
+  }
+  .literature-body .section-title select {
+    max-width: 100%;
+  }
 }

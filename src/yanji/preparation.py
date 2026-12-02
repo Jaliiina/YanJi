@@ -250,13 +250,27 @@ def assert_intent(plan, objective):
                 "用户要求按分位数新建分组，必须准备派生队列；不能改成连续相关或要求用户手工增加分组列。"
             )
         if re.search(r"富集|差异|enrich|differential", objective, re.I):
+            cohort_ids = {r.id for r in recipes}
+
+            def uses_cohort(step):
+                return step.cohort_from in cohort_ids or any(
+                    dep in cohort_ids for dep in (step.depends_on or [])
+                )
+
             if not any(
-                s.skill in {"differential", "functional_differential"}
-                and s.cohort_from in {r.id for r in recipes}
+                (
+                    s.skill in {"differential", "functional_differential"}
+                    and s.cohort_from in cohort_ids
+                )
+                or (s.skill == "custom_analysis" and uses_cohort(s))
                 for s in plan.steps
             ):
-                raise DataError("分位组富集目标必须在派生队列上做组间差异，相关分析不能代替。")
-        if re.search(r"上四分位|下四分位", objective):
+                raise DataError(
+                    "分位组富集目标必须在派生队列上做组间差异或等价的 custom_analysis，相关分析不能代替。"
+                )
+        if re.search(r"上四分位|下四分位", objective) and not re.search(
+            r"P\s*20|P\s*80|10%|90%|五分位|十分位", objective, re.I
+        ):
             if any(
                 (o.lower, o.upper) != (0.25, 0.75)
                 for r in recipes
@@ -272,7 +286,18 @@ def assert_intent(plan, objective):
             for s in plan.steps
             if s.skill == "group_feature_summary" and s.cohort_from in {r.id for r in recipes}
         ]
+        custom = [
+            s
+            for s in plan.steps
+            if s.skill == "custom_analysis"
+            and (
+                s.cohort_from in {r.id for r in recipes}
+                or any(dep in {r.id for r in recipes} for dep in (s.depends_on or []))
+            )
+        ]
+        if custom:
+            return
         if not matching or any(s.parameters.top_n != int(top.group(1)) for s in matching):
             raise DataError(
-                "用户要求各组分别计算 Top N，须在派生队列上调用 group_feature_summary，不能用全样本排名代替。"
+                "用户要求各组分别计算 Top N，须在派生队列上调用 group_feature_summary 或等价 custom_analysis，不能用全样本排名代替。"
             )

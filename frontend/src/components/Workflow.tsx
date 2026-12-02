@@ -4,6 +4,28 @@ import { post, request } from "../api";
 import { SourcePicker } from "./AnalysisInputs";
 import { ClarifyForm } from "./ClarifyForm";
 import type { WorkspacePageProps } from "../pages/types";
+import type { Dataset, Plan } from "../types";
+
+function currentSampleRevision(
+  id: string,
+  plan: Plan | undefined,
+  datasets: Dataset[],
+) {
+  if (
+    datasets.some((d) => d.id === id) ||
+    !plan?.clarifications?.some((c) => c.kind === "samples")
+  )
+    return id;
+  const matches = datasets.filter(
+    (d) =>
+      d.data_type === "metadata" &&
+      d.parent_version === id &&
+      d.transformations?.at(-1)?.operation === "sample_mapping",
+  );
+  // This only keeps the answer form available. The backend verifies ancestry,
+  // the submitted mapping, and all data values before accepting the new version.
+  return matches.length === 1 ? matches[0].id : id;
+}
 export function Workflow({
   detail,
   busy,
@@ -22,9 +44,11 @@ export function Workflow({
     [configured, setConfigured] = useState<boolean | null>(null),
     [sources, setSources] = useState(() =>
       Object.values(detail.plans.at(-1)?.snapshot?.datasets || {}).length
-        ? Object.values(detail.plans.at(-1)!.snapshot!.datasets).filter((id) =>
-            detail.datasets.some((d) => d.id === id),
-          )
+        ? Object.values(detail.plans.at(-1)!.snapshot!.datasets)
+            .map((id) =>
+              currentSampleRevision(id, detail.plans.at(-1), detail.datasets),
+            )
+            .filter((id) => detail.datasets.some((d) => d.id === id))
         : detail.datasets.map((d) => d.id),
     ),
     [seen, setSeen] = useState(detail.plans.at(-1)?.id);
@@ -37,18 +61,29 @@ export function Workflow({
     run = detail.runs.find((r) => r.plan_id === latest?.id);
   const staleFiles =
     !!latest &&
-    JSON.stringify(Object.values(latest.snapshot?.datasets || {}).sort()) !==
-      JSON.stringify([...sources].sort());
+    JSON.stringify(
+      Object.values(latest.snapshot?.datasets || {})
+        .map((id) => currentSampleRevision(id, latest, detail.datasets))
+        .sort(),
+    ) !== JSON.stringify([...sources].sort());
   // Answering a question can change the files a plan uses (one of several tables,
   // a re-matched sample table); the selection follows the plan it produced.
   useEffect(() => {
-    if (!latest || latest.id === seen) return;
+    if (!latest) return;
+    if (latest.id === seen) {
+      const current = sources.map((id) =>
+        currentSampleRevision(id, latest, detail.datasets),
+      );
+      if (JSON.stringify(current) !== JSON.stringify(sources))
+        setSources(current);
+      return;
+    }
     setSeen(latest.id);
-    const used = Object.values(latest.snapshot?.datasets || {}).filter((id) =>
-      detail.datasets.some((d) => d.id === id),
-    );
+    const used = Object.values(latest.snapshot?.datasets || {})
+      .map((id) => currentSampleRevision(id, latest, detail.datasets))
+      .filter((id) => detail.datasets.some((d) => d.id === id));
     if (used.length) setSources(used);
-  }, [latest, seen, detail.datasets]);
+  }, [latest, seen, detail.datasets, sources]);
   async function propose() {
     const target = goal.trim() || latest?.objective;
     if (!target) return;
@@ -88,8 +123,10 @@ export function Workflow({
               disabled={!!busy || !sources.length}
               onClick={() =>
                 void plan(
-                  configured ? "agent" : "overview",
-                  "请根据所选文件及已保存背景，设计最少必要的描述性探索分析。不要推测分组，不进行没有研究目标的批量检验。",
+                  configured ? "recommend" : "overview",
+                  configured
+                    ? "请基于当前数据推荐有研究价值且可执行的分析方向，并给出完整方案。"
+                    : "请根据所选文件做必要的数据概览。",
                   defaults,
                   undefined,
                   sources,
@@ -123,7 +160,7 @@ export function Workflow({
             <h2>{run ? "已执行的方案" : "核对这份分析方案"}</h2>
             <span className="badge">{run ? "已提交" : "等待你确认"}</span>
           </div>
-          <h3>{latest.objective}</h3>
+          <h3>{latest.research_theme || latest.objective}</h3>
           {latest.summary.length > 220 ? (
             <details className="details">
               <summary>查看方案说明</summary>
@@ -174,9 +211,10 @@ export function Workflow({
                         ))}
                       </details>
                       <details className="details">
-                        <summary>
-                          {run ? "查看确认时的程序" : "查看待执行程序"}
-                        </summary>
+                        <summary>高级：查看执行程序</summary>
+                        <p className="muted">
+                          供核对计算方法；日常使用无需查看。
+                        </p>
                         <pre>{s.program.code}</pre>
                       </details>
                     </div>
@@ -411,18 +449,12 @@ export function Workflow({
             </details>
           )}
           <details className="details">
-            <summary>查看使用的文件和参数</summary>
+            <summary>查看本次使用的文件</summary>
             {Object.values(latest.snapshot?.datasets || {}).map((id) => (
               <p key={id}>
                 {detail.datasets.find((d) => d.id === id)?.filename ||
                   "历史文件版本"}
               </p>
-            ))}
-            {latest.steps.map((s) => (
-              <div key={s.id}>
-                <strong>{names[s.skill]}</strong>
-                <pre>{JSON.stringify(s.parameters, null, 2)}</pre>
-              </div>
             ))}
           </details>
         </section>
