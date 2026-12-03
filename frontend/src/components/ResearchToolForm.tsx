@@ -1,3 +1,4 @@
+import { Select } from "./Select";
 import { useEffect, useState } from "react";
 import { request } from "../api";
 import type { Dataset, DatasetDetail, Parameters } from "../types";
@@ -123,7 +124,7 @@ export function ResearchToolForm({
     return (
       <label>
         {label}
-        <select
+        <Select
           aria-label={label}
           value={p[key] || ""}
           onChange={(e) =>
@@ -145,7 +146,7 @@ export function ResearchToolForm({
               {d.filename}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
     );
   }
@@ -158,7 +159,7 @@ export function ResearchToolForm({
     return (
       <label>
         {label}
-        <select
+        <Select
           aria-label={label}
           value={String(p[key] || "")}
           onChange={(e) =>
@@ -174,7 +175,7 @@ export function ResearchToolForm({
               {c}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
     );
   }
@@ -230,7 +231,7 @@ export function ResearchToolForm({
     return (
       <label>
         {label}
-        <select
+        <Select
           aria-label={label}
           value={String(p[key] ?? fallback)}
           onChange={(e) => patch({ [key]: e.target.value })}
@@ -240,7 +241,7 @@ export function ResearchToolForm({
               {l}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
     );
   }
@@ -325,7 +326,7 @@ export function ResearchToolForm({
           {predictorMatrix ? (
             <label>
               分析特征
-              <select
+              <Select
                 value={p.rank}
                 onChange={(e) =>
                   patch({ rank: e.target.value as Parameters["rank"] })
@@ -341,7 +342,7 @@ export function ResearchToolForm({
                     {l}
                   </option>
                 ))}
-              </select>
+              </Select>
               <span>所选层级的全部特征</span>
             </label>
           ) : (

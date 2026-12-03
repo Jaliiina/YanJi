@@ -1,11 +1,14 @@
+import { Select } from "./Select";
 import { useEffect, useState } from "react";
 import { post, request } from "../api";
-import { LiteraturePanel } from "./LiteraturePanel";
+import { Modal } from "./Common";
 import type { CitationClaim, Run } from "../types";
 
 import {
   ArrowDown,
   ArrowUp,
+  ArrowUpRight,
+  BookOpen,
   Download,
   Plus,
   ShieldCheck,
@@ -30,6 +33,7 @@ export function ReportEditor({
   onSave,
   onError,
   onEvidence,
+  onOpenLiterature,
 }: {
   reports: Report[];
   initialRunId?: string;
@@ -37,6 +41,7 @@ export function ReportEditor({
   onSave: () => Promise<void>;
   onError: (s: string) => void;
   onEvidence: (e: Evidence) => void;
+  onOpenLiterature?: () => void;
 }) {
   const [report, setReport] = useState(
       reports.find((r) => r.run_id === initialRunId) || reports.at(-1)!,
@@ -53,6 +58,9 @@ export function ReportEditor({
       claims?: CitationClaim[];
     } | null>(null),
     [drafting, setDrafting] = useState("");
+  const [rewriteSection, setRewriteSection] = useState<string | null>(null);
+  const [rewriteInstruction, setRewriteInstruction] = useState("");
+  const [rewriteError, setRewriteError] = useState("");
   const [writingEvidence, setWritingEvidence] = useState<string[] | null>(null);
   const literatureEvidence = report.evidence.filter(
     (e) => e.parameters?.source === "literature",
@@ -158,7 +166,7 @@ export function ReportEditor({
   return (
     <>
       <div className="report-toolbar">
-        <select
+        <Select
           value={report.id}
           disabled={!!drafting || saving || polishing}
           onChange={(e) => {
@@ -175,7 +183,7 @@ export function ReportEditor({
               版本 {r.revision}
             </option>
           ))}
-        </select>
+        </Select>
         <button
           className="secondary"
           disabled={polishing}
@@ -212,11 +220,6 @@ export function ReportEditor({
           </button>
         )}
       </div>
-      {stale && (
-        <div className="alert info">
-          数据或样本设置已更新，此报告关联旧版本。请重新分析；原报告内容仍保留。
-        </div>
-      )}
       {edited && (
         <p className="small-warning">有未保存修改，请保存后再导出。</p>
       )}
@@ -235,79 +238,18 @@ export function ReportEditor({
             {t}
           </a>
         ))}
-        <button
-          className="secondary"
-          disabled={polishing || saving || edited || !!drafting || editMode}
-          onClick={async () => {
-            setPolishing(true);
-            try {
-              const updated = await post<Report>(
-                `/projects/${pid}/reports/${report.id}/regenerate`,
-                { expected_revision: report.revision },
-              );
-              setReport({ ...updated, stale });
-              await onSave();
-            } catch (error) {
-              onError((error as Error).message);
-            } finally {
-              setPolishing(false);
-            }
-          }}
-        >
-          {polishing ? "正在生成正文、文献与解读…" : "重新生成完整报告"}
-        </button>
-        <span className="badge">
-          {report.generation_status === "complete"
-            ? "完整报告已生成"
-            : report.generation_status === "partial"
-              ? "报告生成未完成"
-              : report.ai_status === "assisted"
-                ? "正文已生成"
-                : "报告待完善"}
-        </span>
-        {citedCount > 0 && <span className="badge">结果解读已引用文献</span>}
-        {citedCount === 0 && (
-          <span className="badge">尚无通过检查的文献引用</span>
-        )}
       </div>
-      {report.ai_warning && (
-        <p className="muted" role="status">
-          {report.ai_warning
-            .replace(/详见 generation_details[；;]?/g, "")
-            .replace(/generation_details/g, "生成详情")
-            .trim()}
-        </p>
+      {onOpenLiterature && (
+        <div className="report-literature-cue">
+          <span>
+            {citedCount > 0 ? `引用 ${citedCount} 篇` : "暂无正文引用"}
+          </span>
+          <button className="text-button" onClick={onOpenLiterature}>
+            <BookOpen size={15} /> 文献
+            <ArrowUpRight size={14} />
+          </button>
+        </div>
       )}
-      {report.generation_details &&
-        report.generation_status !== "complete" && (
-          <details className="details">
-            <summary>报告尚未全部完成的原因</summary>
-            <p>
-              {report.generation_details.body.status !== "complete"
-                ? "正文仍需完善。"
-                : "正文已完成。"}
-              {report.generation_details.literature.cited
-                ? ` 已引用 ${report.generation_details.literature.cited} 篇文献。`
-                : " 尚未写入通过检查的文献引用。"}
-              {report.generation_details.discussion.status === "complete"
-                ? " 结果解读已完成。"
-                : " 结果解读未完成。"}
-            </p>
-            {report.generation_details.discussion.error && (
-              <p>{report.generation_details.discussion.error}</p>
-            )}
-          </details>
-        )}
-      <LiteraturePanel
-        pid={pid}
-        report={report}
-        compact
-        disabled={edited || polishing}
-        onUpdate={(r) => {
-          setReport({ ...r, stale: report.stale });
-          void onSave();
-        }}
-      />
       {editMode && !!literatureEvidence.length && (
         <details className="details" open>
           <summary>选择本次起草使用的文献证据</summary>
@@ -344,7 +286,7 @@ export function ReportEditor({
           <h1>{report.title}</h1>
         )}
         <div className="report-subtitle">
-          研迹 · 专业研究报告 <span>版本 {report.revision}</span>
+          BioInsight · 专业研究报告 <span>版本 {report.revision}</span>
         </div>
         {report.sections.map((s, i) => (
           <section className="report-section" key={s.id}>
@@ -386,30 +328,13 @@ export function ReportEditor({
                   <button
                     className="text-button"
                     disabled={edited || !!drafting || polishing}
-                    onClick={async () => {
-                      setDrafting(s.id);
-                      try {
-                        const result = await post<{
-                          text: string;
-                          evidence_ids: string[];
-                          report_revision: number;
-                          claims?: CitationClaim[];
-                        }>(`/projects/${pid}/reports/${report.id}/draft`, {
-                          section_id: s.id,
-                          instruction:
-                            "将本节整理为连贯、准确的中文论文段落。保留证据与局限，不添加缺失的研究细节。",
-                          expected_revision: report.revision,
-                          evidence_ids: chosenEvidence,
-                        });
-                        setDraft({ section: s.id, ...result });
-                      } catch (e) {
-                        onError((e as Error).message);
-                      } finally {
-                        setDrafting("");
-                      }
+                    onClick={() => {
+                      setRewriteSection(s.id);
+                      setRewriteInstruction("");
+                      setRewriteError("");
                     }}
                   >
-                    {drafting === s.id ? "正在起草…" : "起草本节"}
+                    {drafting === s.id ? "正在修改…" : "按要求修改本节"}
                   </button>
                 </div>
                 {draft?.section === s.id && (
@@ -567,9 +492,7 @@ export function ReportEditor({
               s.id !== "references" &&
               !!s.evidence_ids.length && (
                 <details className="details evidence-trace">
-                  <summary>
-                    证据追溯 · {s.evidence_ids.length}
-                  </summary>
+                  <summary>证据追溯 · {s.evidence_ids.length}</summary>
                   <div className="evidence-buttons">
                     {s.evidence_ids.map((id) => {
                       const e = report.evidence.find((x) => x.id === id);
@@ -590,7 +513,8 @@ export function ReportEditor({
                     })}
                   </div>
                   <p className="muted">
-                    正文中的 [编号] 可直接打开对应文献；此处保留计算依据与证据映射供核对。
+                    正文中的 [编号]
+                    可直接打开对应文献；此处保留计算依据与证据映射供核对。
                   </p>
                 </details>
               )}
@@ -691,6 +615,147 @@ export function ReportEditor({
           </button>
         )}
       </article>
+      <details className="report-records">
+        <summary>版本与生成记录</summary>
+        <div className="report-records-body">
+          <p>
+            报告版本 {report.revision} · {time(report.created_at)}
+          </p>
+          {stale && (
+            <p>
+              本报告使用生成时的数据版本；当前项目的数据或样本设置已有更新。
+            </p>
+          )}
+          {report.ai_warning && (
+            <p className="muted" role="status">
+              {report.ai_warning
+                .replace(/详见 generation_details[；;]?/g, "")
+                .replace(/generation_details/g, "生成详情")
+                .trim()}
+            </p>
+          )}
+          {report.generation_details &&
+            report.generation_status !== "complete" && (
+              <details className="details">
+                <summary>报告尚未全部完成的原因</summary>
+                <p>
+                  {report.generation_details.body.status !== "complete"
+                    ? "正文仍需完善。"
+                    : "正文已完成。"}
+                  {report.generation_details.literature.cited
+                    ? ` 已引用 ${report.generation_details.literature.cited} 篇文献。`
+                    : " 尚未写入通过检查的文献引用。"}
+                  {report.generation_details.discussion.status === "complete"
+                    ? " 结果解读已完成。"
+                    : " 结果解读未完成。"}
+                </p>
+                {report.generation_details.discussion.error && (
+                  <p>{report.generation_details.discussion.error}</p>
+                )}
+              </details>
+            )}
+          <div className="report-recovery-action">
+            <p>
+              仅在报告生成中断或需要重试时使用。此操作会按原分析重新生成并替换当前报告，不接受定向修改要求。
+            </p>
+            <button
+              className="secondary"
+              disabled={polishing || saving || edited || !!drafting || editMode}
+              onClick={async () => {
+                setPolishing(true);
+                try {
+                  const updated = await post<Report>(
+                    `/projects/${pid}/reports/${report.id}/regenerate`,
+                    { expected_revision: report.revision },
+                  );
+                  setReport({ ...updated, stale });
+                  await onSave();
+                } catch (error) {
+                  onError((error as Error).message);
+                } finally {
+                  setPolishing(false);
+                }
+              }}
+            >
+              {polishing ? "正在生成正文、文献与解读…" : "按原分析重新生成"}
+            </button>
+          </div>
+        </div>
+      </details>
+
+      {rewriteSection && (
+        <Modal
+          title={`修改${report.sections.find((section) => section.id === rewriteSection)?.title || "章节"}`}
+          onClose={() => {
+            if (!drafting) setRewriteSection(null);
+          }}
+        >
+          <form
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (!rewriteInstruction.trim() || drafting) return;
+              setDrafting(rewriteSection);
+              setRewriteError("");
+              try {
+                const result = await post<{
+                  text: string;
+                  evidence_ids: string[];
+                  report_revision: number;
+                  claims?: CitationClaim[];
+                }>(`/projects/${pid}/reports/${report.id}/draft`, {
+                  section_id: rewriteSection,
+                  instruction: rewriteInstruction.trim(),
+                  expected_revision: report.revision,
+                  evidence_ids: chosenEvidence,
+                });
+                setDraft({ section: rewriteSection, ...result });
+                setRewriteSection(null);
+              } catch (error) {
+                setRewriteError(
+                  error instanceof Error ? error.message : String(error),
+                );
+              } finally {
+                setDrafting("");
+              }
+            }}
+          >
+            <label>
+              希望怎么改？
+              <textarea
+                autoFocus
+                rows={4}
+                maxLength={3000}
+                required
+                value={rewriteInstruction}
+                onChange={(event) => setRewriteInstruction(event.target.value)}
+                placeholder="例如：用更容易理解的语言解释主要结果，保留具体数据和引用。"
+              />
+            </label>
+            <p className="muted">先生成草稿，确认采用后才会替换本节。</p>
+            {rewriteError && (
+              <p className="form-error" role="alert">
+                {rewriteError}
+              </p>
+            )}
+            <div className="form-actions">
+              <button
+                type="button"
+                className="secondary"
+                disabled={!!drafting}
+                onClick={() => setRewriteSection(null)}
+              >
+                取消
+              </button>
+              <button
+                className="primary"
+                disabled={!!drafting || !rewriteInstruction.trim()}
+              >
+                {drafting ? "正在修改…" : "生成修改草稿"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
     </>
   );
 }

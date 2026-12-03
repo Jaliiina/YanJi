@@ -399,6 +399,17 @@ def run_detail(pid: str, rid: str):
     return belongs(rid, pid, "run")
 
 
+@bp.delete("/api/v1/projects/<pid>/runs/<rid>")
+def delete_run(pid: str, rid: str):
+    db.get(pid, "project")
+    belongs(rid, pid, "run")
+    try:
+        db.purge_run(pid, rid)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from None
+    return {"id": rid, "deleted": True}
+
+
 @bp.route("/api/v1/projects/<pid>/runs/<rid>/steps/<step_id>/display", methods=["POST"])
 def update_display(pid: str, rid: str, step_id: str):
     """Re-render charts for one step without creating a new analysis plan."""

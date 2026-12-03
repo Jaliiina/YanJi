@@ -1,6 +1,5 @@
 import {
   ArrowRight,
-  Check,
   FileText,
   FolderOpen,
   MessageSquare,
@@ -24,12 +23,12 @@ export function ProjectPage({
     <>
       <div className="page-heading">
         <div>
-          <div className="eyebrow">项目概览</div>
+          <div className="eyebrow">RESEARCH OVERVIEW</div>
           <h1>{detail.name}</h1>
         </div>
         <div className="project-heading-actions">
           <button className="secondary" onClick={onEdit}>
-            编辑项目
+            项目设置
           </button>
           <button
             className="text-button project-delete-action"
@@ -49,18 +48,31 @@ export function ProjectPage({
           添加项目备注
         </button>
       )}
+      <div className="research-facts">
+        <span>
+          <strong>{detail.datasets.length}</strong> 份研究数据
+        </span>
+        <span>
+          <strong>{detail.runs.length}</strong> 次分析
+        </span>
+        <span>
+          <strong>{detail.reports.length}</strong> 份报告
+        </span>
+      </div>
       <section className="project-next">
         <div>
           <span className="step-kicker">
-            {hasFiles ? "下一步 · 开始分析" : "第一步 · 添加项目文件"}
+            {hasFiles ? "READY TO EXPLORE" : "START YOUR RESEARCH"}
           </span>
           <h2>
-            {hasFiles ? "文件已放好，你想了解什么？" : "先把研究材料放进来"}
+            {hasFiles
+              ? "数据已就绪，接下来交给好问题。"
+              : "每一次发现，都从数据开始。"}
           </h2>
           <p>
             {hasFiles
               ? "围绕一个问题设计方案，确认后再执行。"
-              : "上传表格后先看内容，不需要先填写一套分析设置。"}
+              : "上传研究表格，核对数据内容，开始设计分析。"}
           </p>
         </div>
         <button
@@ -71,44 +83,6 @@ export function ProjectPage({
           <ArrowRight size={17} />
         </button>
       </section>
-      <div className="project-route">
-        {[
-          {
-            n: "1",
-            title: "项目文件",
-            text: hasFiles
-              ? `${detail.datasets.length} 份文件`
-              : "上传并查看内容",
-            go: () => setTab("data"),
-            done: hasFiles,
-          },
-          {
-            n: "2",
-            title: "开始分析",
-            text: "提出问题，确认方案",
-            go: () => setTab("overview"),
-            done: hasRuns,
-          },
-          {
-            n: "3",
-            title: "研究成果",
-            text: hasRuns
-              ? `${detail.runs.length} 次分析记录`
-              : "图表、结果与报告",
-            go: () => setTab("analysis"),
-            done: detail.runs.some((r) => r.status === "completed"),
-          },
-        ].map((s) => (
-          <button key={s.n} onClick={s.go}>
-            <span>{s.done ? <Check size={17} /> : s.n}</span>
-            <div>
-              <h3>{s.title}</h3>
-              <p>{s.text}</p>
-            </div>
-            <ArrowRight size={17} />
-          </button>
-        ))}
-      </div>
       <div className="project-collections">
         <section>
           <div className="section-title">
@@ -124,7 +98,10 @@ export function ProjectPage({
                 <button
                   className="collection-row"
                   key={d.id}
-                  onClick={() => setTab("data")}
+                  onClick={() => {
+                    setFileId(d.id);
+                    setTab("data");
+                  }}
                 >
                   <FileText size={18} />
                   <strong>{d.filename}</strong>

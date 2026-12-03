@@ -1,8 +1,23 @@
+import { Select } from "./Select";
 import { useEffect, useMemo, useState } from "react";
-import { BookOpen, Search, Star } from "lucide-react";
+import {
+  ArrowUpRight,
+  BookOpen,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Compass,
+  FileText,
+  FolderInput,
+  LoaderCircle,
+  Search,
+  Star,
+  Trash2,
+  X,
+} from "lucide-react";
 import { Modal } from "./Common";
 import { post, put, request } from "../api";
-import type { Report, Run } from "../types";
+import type { Evidence, Report, Run } from "../types";
 
 type Paper = {
   id: string;
@@ -54,45 +69,92 @@ type Corpus = {
   source_directory: string;
 };
 
-type View = "library" | "starred" | "cited" | "search";
+type View = "discover" | "shelf" | "citations";
 
-const statusLabel: Record<string, string> = {
-  queued: "排队中",
-  running: "检索中",
-  completed: "已完成",
-  no_results: "无结果",
-  failed: "失败",
-  cancelled: "已取消",
-  interrupted: "已中断",
-  budget_exhausted: "已结束",
-  time_limit: "已结束",
-};
+function literaturePool(report?: Report) {
+  return (report?.evidence || []).filter(
+    (e) =>
+      (e.parameters as { source?: string } | undefined)?.source ===
+      "literature",
+  );
+}
 
-function paperRole(paper: Paper, citedIds: Set<string>) {
-  if (citedIds.has(paper.id)) return "报告已引用";
-  if (paper.tags?.includes("report_evidence")) return "报告证据候选";
-  if (paper.selected) return "已收藏";
-  return "";
+/** In-text citations only — same set as the report's 参考文献 section. */
+function inTextLiterature(report?: Report) {
+  const pool = literaturePool(report);
+  if (!report || !pool.length) return [] as Evidence[];
+  const refs = report.sections.find((s) => s.id === "references");
+  if (refs?.evidence_ids?.length) {
+    const ids = new Set(refs.evidence_ids);
+    return pool
+      .filter((e) => ids.has(e.id))
+      .sort((a, b) => (a.citation_number || 999) - (b.citation_number || 999));
+  }
+  const used = new Set<number>();
+  for (const section of report.sections) {
+    if (section.id === "references") continue;
+    for (const match of section.text.matchAll(/\[(\d+)\]/g)) {
+      used.add(Number(match[1]));
+    }
+  }
+  const byNumber = new Map<number, Evidence>();
+  for (const e of pool) {
+    if (!e.citation_number || !used.has(e.citation_number)) continue;
+    if (!byNumber.has(e.citation_number)) byNumber.set(e.citation_number, e);
+  }
+  return [...byNumber.entries()].sort(([a], [b]) => a - b).map(([, e]) => e);
+}
+
+function evidencePaperId(e: Evidence) {
+  return String((e.values as { id?: string } | undefined)?.id || "");
+}
+
+function paperRoles(
+  paper: Paper,
+  cited: Map<string, number>,
+): { kind: "cited" | "starred"; label: string }[] {
+  const roles: { kind: "cited" | "starred"; label: string }[] = [];
+  const citation = cited.get(paper.id);
+  if (citation) roles.push({ kind: "cited", label: `引用 [${citation}]` });
+  if (paper.selected) roles.push({ kind: "starred", label: "已收藏" });
+  return roles;
+}
+
+function runTime(s: string) {
+  return new Date(s.endsWith("Z") ? s : s + "Z").toLocaleString("zh-CN", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 export function LiteraturePanel({
   pid,
   report,
-  onUpdate,
-  disabled = false,
+  reports = [],
+  runs = [],
   analysisRun,
   standalone = false,
-  compact = false,
+  onEvidence,
+  onOpenReport,
+  onSelectRun,
+  onDeleteRun,
+  initialView,
 }: {
   pid: string;
   report?: Report;
-  onUpdate?: (r: Report) => void;
-  disabled?: boolean;
+  reports?: Report[];
+  runs?: Run[];
   analysisRun?: Run;
   standalone?: boolean;
-  compact?: boolean;
+  onEvidence?: (e: Evidence) => void;
+  onOpenReport?: (runId?: string) => void;
+  onSelectRun?: (runId: string) => void;
+  onDeleteRun?: (run: Run) => void;
+  initialView?: View;
 }) {
-  const [query, setQuery] = useState(analysisRun?.plan.objective || "");
+  const [query, setQuery] = useState("");
   const [mode, setMode] = useState("agent");
   const [source, setSource] = useState("pubmed");
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -102,7 +164,7 @@ export function LiteraturePanel({
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
   const [filter, setFilter] = useState("");
-  const [view, setView] = useState<View>(compact ? "cited" : "library");
+  const [view, setView] = useState<View>(initialView || "discover");
   const [reader, setReader] = useState<Paper | null>(null);
   const [note, setNote] = useState("");
   const [tags, setTags] = useState("");
@@ -110,26 +172,26 @@ export function LiteraturePanel({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [papersLoading, setPapersLoading] = useState(true);
+  const [importOpen, setImportOpen] = useState(false);
 
   const task = tasks.find((x) => x.id === taskId);
   const active = tasks.some((x) => ["queued", "running"].includes(x.status));
-
-  const citedEvidence = useMemo(
-    () =>
-      (report?.evidence || []).filter(
-        (e) => (e.parameters as { source?: string } | undefined)?.source === "literature",
-      ),
-    [report],
-  );
-  const citedPaperIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const e of citedEvidence) {
-      const values = e.values as { id?: string } | undefined;
-      if (values?.id) ids.add(values.id);
+  const orderedRuns = useMemo(() => [...runs].reverse(), [runs]);
+  const contextRun = analysisRun || runs.at(-1);
+  const contextObjective = contextRun?.plan.objective.split("\n")[0] || "";
+  const caseReport =
+    reports.find((r) => r.run_id === contextRun?.id) ||
+    (report?.run_id === contextRun?.id ? report : undefined);
+  const focusCited = useMemo(() => inTextLiterature(caseReport), [caseReport]);
+  const citedMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const e of focusCited) {
+      const id = evidencePaperId(e);
+      if (id && e.citation_number) map.set(id, e.citation_number);
     }
-    return ids;
-  }, [citedEvidence]);
-
+    return map;
+  }, [focusCited]);
   async function refreshTasks() {
     const [ts, cs] = await Promise.all([
       request<Task[]>(`/projects/${pid}/literature/tasks`),
@@ -139,33 +201,36 @@ export function LiteraturePanel({
     setCorpus(cs);
     setTaskId((previous) => previous || ts.at(-1)?.id || "");
   }
-  async function refreshPapers() {
-    const selectedOnly = view === "starred";
-    const data = await request<{ items: Paper[]; total: number }>(
-      `/projects/${pid}/papers?offset=${offset}&limit=30&selected=${selectedOnly ? "1" : "0"}&q=${encodeURIComponent(filter)}`,
-    );
-    setPapers(data.items);
-    setTotal(data.total);
+  async function refreshPapers(showLoading = false) {
+    if (showLoading) setPapersLoading(true);
+    try {
+      const data = await request<{ items: Paper[]; total: number }>(
+        `/projects/${pid}/papers?offset=${offset}&limit=30&selected=true&q=${encodeURIComponent(filter)}`,
+      );
+      setPapers(data.items);
+      setTotal(data.total);
+    } finally {
+      setPapersLoading(false);
+    }
   }
   useEffect(() => {
     void refreshTasks().catch((e) => setError(e.message));
   }, [pid]);
   useEffect(() => {
-    if (view === "search" || view === "cited") return;
-    void refreshPapers().catch((e) => setError(e.message));
+    if (view !== "shelf") return;
+    void refreshPapers(true).catch((e) => setError(e.message));
   }, [pid, offset, filter, view]);
   useEffect(() => {
     if (!active) return;
     const timer = setInterval(() => {
       void refreshTasks()
         .then(() => {
-          if (view !== "search" && view !== "cited") return refreshPapers();
+          if (view === "shelf") return refreshPapers();
         })
         .catch(() => undefined);
     }, 2000);
     return () => clearInterval(timer);
-  }, [active, pid, view]);
-
+  }, [active, pid, view, offset, filter]);
   async function action(fn: () => Promise<void>) {
     setBusy(true);
     setError("");
@@ -178,7 +243,7 @@ export function LiteraturePanel({
       setBusy(false);
     }
   }
-  async function choose(paper: Paper, selected = true) {
+  async function choose(paper: Paper, selected: boolean) {
     await put(`/projects/${pid}/papers/${paper.id}`, {
       selected,
       note: note || paper.note || "",
@@ -187,118 +252,215 @@ export function LiteraturePanel({
         .map((x) => x.trim())
         .filter(Boolean),
     });
-    await refreshPapers();
+    if (view === "shelf") await refreshPapers();
+    else if (view === "discover" && task?.items) {
+      setTasks((ts) =>
+        ts.map((t) =>
+          t.id === taskId
+            ? {
+                ...t,
+                items: (t.items || []).map((item) =>
+                  item.id === paper.id ? { ...item, selected } : item,
+                ),
+              }
+            : t,
+        ),
+      );
+    }
   }
   async function openPaper(item: Paper) {
-    const detail = await request<Paper>(`/papers/${item.id}`);
+    const detail = await request<Paper>(`/projects/${pid}/papers/${item.id}`);
     setReader({ ...item, ...detail });
-    setNote(item.note || "");
-    setTags((item.tags || []).join(", "));
-  }
-  async function attach(item: Paper) {
-    if (!report || !onUpdate) return;
-    await action(async () => {
-      const updated = taskId
-        ? await post<Report>(`/projects/${pid}/reports/${report.id}/literature`, {
-            retrieval_id: taskId,
-            paper_id: item.id,
-            chunk_id: item.chunk_id,
-            expected_revision: report.revision,
-          })
-        : await post<Report>(`/projects/${pid}/reports/${report.id}/papers`, {
-            paper_id: item.id,
-            chunk_id: item.chunk_id,
-            expected_revision: report.revision,
-          });
-      onUpdate(updated);
-      setNotice("已加入报告证据，可在正文中引用。");
-    });
+    setNote(item.note || detail.note || "");
+    setTags((item.tags || detail.tags || []).join(", "));
   }
 
-  const citedCards = citedEvidence.map((e) => {
-    const values = (e.values || {}) as Paper & { snippet?: string };
-    return {
-      id: values.id || e.id,
-      title: e.statement || values.title || "文献",
-      year: values.year,
-      journal: values.journal,
-      level: values.level || "摘要",
-      snippet: values.snippet || "",
-      selected: true,
-      tags: ["报告引用"],
-      note: `支持论述：${e.statement}`,
-    } as Paper;
-  });
+  const visiblePapers = view === "discover" ? task?.items || [] : papers;
 
-  const visiblePapers =
-    view === "cited"
-      ? citedCards
-      : view === "search"
-        ? task?.items || []
-        : papers;
-
-  if (compact && report) {
+  function renderPaperRow(item: Paper, index: number) {
+    const roles = paperRoles(item, citedMap);
     return (
-      <section className="literature-compact">
-        <div className="section-title">
-          <h2>报告引用的科学证据</h2>
-          <span className="badge">{citedCards.length} 篇</span>
+      <article className="paper-row" key={item.id + (item.chunk_id || "")}>
+        <div className="paper-number" aria-hidden="true">
+          {String((view === "shelf" ? offset : 0) + index + 1).padStart(2, "0")}
         </div>
-        {!citedCards.length ? (
-          <p className="muted">
-            报告生成时会自动检索并尝试引用相关文献。也可在「项目文献」中收藏资料，供后续写作使用。
-          </p>
-        ) : (
-          citedCards.map((item) => (
-            <article className="literature-item" key={item.id}>
-              <h3>{item.title}</h3>
-              <p className="muted">
-                {[item.year, item.journal].filter(Boolean).join(" · ")}
-              </p>
-              {item.snippet && <p>{item.snippet.slice(0, 220)}</p>}
-            </article>
-          ))
-        )}
-      </section>
+        <div className="paper-content">
+          <div className="paper-meta">
+            {item.year && <span className="paper-year">{item.year}</span>}
+            {item.journal && (
+              <span className="paper-journal">{item.journal}</span>
+            )}
+            {item.level && <span className="paper-level">{item.level}</span>}
+          </div>
+          <h3>
+            <button
+              onClick={() => void action(() => openPaper(item))}
+              disabled={busy}
+            >
+              {item.title}
+            </button>
+          </h3>
+          {(item.note || item.snippet) && (
+            <p className="paper-excerpt">
+              {(item.note || item.snippet || "").slice(0, 280)}
+            </p>
+          )}
+          {!!roles.length && (
+            <div className="paper-roles">
+              {roles.map((role) => (
+                <span key={role.label} className={"paper-role " + role.kind}>
+                  {role.kind === "starred" ? (
+                    <Star size={11} fill="currentColor" />
+                  ) : (
+                    <Check size={11} />
+                  )}
+                  {role.label}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="paper-actions">
+          <button
+            className="paper-read"
+            disabled={busy}
+            onClick={() => void action(() => openPaper(item))}
+          >
+            阅读 <ArrowUpRight size={15} />
+          </button>
+          <button
+            className={"paper-star " + (item.selected ? "is-saved" : "")}
+            title={item.selected ? "取消收藏" : "收藏"}
+            aria-label={`${item.selected ? "取消收藏" : "收藏"}：${item.title}`}
+            aria-pressed={!!item.selected}
+            disabled={busy}
+            onClick={() =>
+              void action(async () => {
+                const next = !item.selected;
+                await choose(item, next);
+                setNotice(next ? "已收藏" : "已取消收藏");
+              })
+            }
+          >
+            <Star
+              size={17}
+              fill={item.selected ? "currentColor" : "none"}
+              strokeWidth={1.6}
+            />
+          </button>
+        </div>
+      </article>
     );
   }
 
   return (
-    <div className={"literature-panel" + (standalone ? " standalone" : "")}>
-      <div className="page-intro">
-        <BookOpen size={18} />
-        <div>
-          <strong>项目科学证据库</strong>
-          <p className="muted">
-            管理本项目相关文献，并在研究报告中作为可追溯的科学证据使用。Agent
-            在报告生成时也会自动检索并沉淀相关文献。
-          </p>
-        </div>
-      </div>
-      <div className="workspace-switch">
-        {(
-          [
-            ["library", "全部文献"],
-            ["starred", "已收藏"],
-            ["cited", "报告已引用"],
-            ["search", "检索"],
-          ] as [View, string][]
-        ).map(([id, label]) => (
+    <div
+      className={
+        "literature-panel" + (standalone ? " standalone" : " embedded")
+      }
+    >
+      <header className="library-heading">
+        <h1>文献</h1>
+        <div className="library-heading-actions">
+          <div
+            className={"library-case" + (!contextRun ? " is-empty" : "")}
+            aria-label="当前分析"
+          >
+            <span className="library-case-label">当前分析</span>
+            {contextRun ? (
+              orderedRuns.length > 1 ? (
+                <Select
+                  aria-label="切换分析"
+                  title={contextObjective}
+                  value={contextRun.id}
+                  onChange={(e) => onSelectRun?.(e.target.value)}
+                >
+                  {orderedRuns.map((run) => (
+                    <option key={run.id} value={run.id}>
+                      {runTime(run.created_at)} ·{" "}
+                      {run.plan.objective.split("\n")[0]}
+                    </option>
+                  ))}
+                </Select>
+              ) : (
+                <p title={contextObjective}>{contextObjective}</p>
+              )
+            ) : (
+              <p>尚未选择分析</p>
+            )}
+          </div>
+          {contextRun && onDeleteRun && (
+            <button
+              className="case-delete-button compact"
+              aria-label="删除当前分析 case"
+              title={
+                ["queued", "running"].includes(contextRun.status)
+                  ? "先停止分析，再删除 case"
+                  : "删除当前分析 case"
+              }
+              disabled={
+                busy || ["queued", "running"].includes(contextRun.status)
+              }
+              onClick={() => onDeleteRun(contextRun)}
+            >
+              <Trash2 size={14} />
+            </button>
+          )}
+          {contextRun && onOpenReport && caseReport && (
+            <button
+              className="text-button library-open-report"
+              onClick={() => onOpenReport(contextRun.id)}
+            >
+              打开报告 <ArrowUpRight size={14} />
+            </button>
+          )}
           <button
-            key={id}
-            className={view === id ? "selected" : ""}
+            className="secondary library-import"
             onClick={() => {
-              setView(id);
-              setOffset(0);
+              setError("");
+              setImportOpen(true);
             }}
           >
-            {label}
+            <FolderInput size={16} /> 导入
           </button>
-        ))}
+        </div>
+      </header>
+
+      <div className="library-navigation">
+        <div className="library-tabs" role="tablist" aria-label="文献视图">
+          {(
+            [
+              ["discover", "检索", Compass],
+              ["shelf", "收藏", BookOpen],
+              ["citations", "引用", FileText],
+            ] as [View, string, typeof Compass][]
+          ).map(([id, label, Icon]) => (
+            <button
+              key={id}
+              role="tab"
+              aria-selected={view === id}
+              className={view === id ? "selected" : ""}
+              onClick={() => {
+                setView(id);
+                setOffset(0);
+                setNotice("");
+              }}
+            >
+              <Icon size={14} strokeWidth={1.7} />
+              {label}
+              {id === "citations" && focusCited.length > 0 && (
+                <span>{focusCited.length}</span>
+              )}
+            </button>
+          ))}
+        </div>
+        {view === "shelf" && (
+          <span className="library-count">{total.toLocaleString()} 篇</span>
+        )}
       </div>
 
-      {view === "search" && (
-        <section>
+      {view === "discover" && (
+        <section className="literature-discovery">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -307,233 +469,455 @@ export function LiteraturePanel({
                   query,
                   mode,
                   source,
-                  run_id: analysisRun?.id || report?.run_id || null,
+                  run_id: contextRun?.id || report?.run_id || null,
                 });
                 setTasks((ts) => [...ts, t]);
                 setTaskId(t.id);
               });
             }}
           >
-            <div className="literature-query">
+            <div className="discovery-query">
+              <Search size={21} strokeWidth={1.5} />
               <input
+                id={`paper-query-${pid}`}
                 aria-label="文献检索问题"
-                placeholder="围绕当前研究问题或具体发现检索"
+                placeholder="研究主题、机制，或想解释的分析结果"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
-              <select
-                aria-label="检索来源"
-                value={source}
-                onChange={(e) => setSource(e.target.value)}
-              >
-                <option value="pubmed">PubMed</option>
-                <option value="local">本地文献库</option>
-              </select>
-              <select
-                aria-label="检索方式"
-                value={mode}
-                onChange={(e) => setMode(e.target.value)}
-              >
-                <option value="agent">智能检索</option>
-                <option value="fixed">固定检索</option>
-              </select>
               <button className="primary" disabled={busy || !query.trim()}>
-                <Search size={16} />
+                {busy ? (
+                  <LoaderCircle size={16} className="spin" />
+                ) : (
+                  <ArrowUpRight size={17} />
+                )}{" "}
                 检索
               </button>
             </div>
-          </form>
-          {!!tasks.length && (
-            <div className="section-title">
-              <select
-                aria-label="检索记录"
-                value={taskId}
-                onChange={(e) => setTaskId(e.target.value)}
-              >
-                {[...tasks].reverse().map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {(t.query || "导入").slice(0, 40)} · {statusLabel[t.status] || t.status}
-                  </option>
-                ))}
-              </select>
-              {task && ["queued", "running"].includes(task.status) && (
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    void action(async () => {
-                      await post(`/projects/${pid}/literature/tasks/${task.id}/cancel`);
-                      await refreshTasks();
-                    })
-                  }
+            <div className="discovery-options">
+              <label>
+                来源
+                <Select
+                  aria-label="检索来源"
+                  value={source}
+                  onChange={(e) => setSource(e.target.value)}
                 >
-                  取消
-                </button>
-              )}
+                  <option value="pubmed">PubMed</option>
+                  <option value="local">本地文献库</option>
+                </Select>
+              </label>
+              <label>
+                方式
+                <Select
+                  aria-label="检索方式"
+                  value={mode}
+                  onChange={(e) => setMode(e.target.value)}
+                >
+                  <option value="agent">智能检索</option>
+                  <option value="fixed">固定检索</option>
+                </Select>
+              </label>
             </div>
+          </form>
+          {task && ["queued", "running"].includes(task.status) && (
+            <button
+              className="text-button"
+              disabled={busy}
+              onClick={() =>
+                void action(async () => {
+                  await post(
+                    `/projects/${pid}/literature/tasks/${task.id}/cancel`,
+                  );
+                  await refreshTasks();
+                })
+              }
+            >
+              取消检索
+            </button>
           )}
-          {task?.error && <p className="form-error">{task.error}</p>}
+          {task?.error && (
+            <p className="form-error" role="alert">
+              {task.error}
+            </p>
+          )}
         </section>
       )}
 
-      {(view === "library" || view === "starred") && (
-        <section>
-          <div className="section-title">
-            <input
-              aria-label="筛选文献"
-              placeholder="按关键词筛选"
-              value={filter}
-              onChange={(e) => {
-                setFilter(e.target.value);
+      {view === "shelf" && (
+        <div className="library-filter shelf-search">
+          <Search size={18} strokeWidth={1.5} />
+          <input
+            aria-label="搜索收藏"
+            placeholder="搜索收藏"
+            value={filter}
+            onChange={(e) => {
+              setFilter(e.target.value);
+              setOffset(0);
+            }}
+          />
+          {filter && (
+            <button
+              className="icon-button"
+              aria-label="清空搜索"
+              onClick={() => {
+                setFilter("");
                 setOffset(0);
               }}
-            />
-            <span className="muted">
-              {corpus?.total ?? "—"} 篇可用 · 本页 {visiblePapers.length}/{total}
-            </span>
-          </div>
-          <details className="details">
-            <summary>导入本地文献</summary>
-            <form
-              className="literature-query"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void action(async () => {
-                  const t = await post<Task>(`/projects/${pid}/literature/import`, {
-                    path,
-                  });
-                  setTasks((ts) => [...ts, t]);
-                  setTaskId(t.id);
-                  setView("search");
-                });
-              }}
             >
-              <input
-                aria-label="文献目录"
-                placeholder="本地文献目录路径（可选）"
-                value={path}
-                onChange={(e) => setPath(e.target.value)}
-              />
-              <button className="secondary" disabled={busy || active}>
-                导入
-              </button>
-            </form>
-          </details>
+              <X size={15} />
+            </button>
+          )}
+        </div>
+      )}
+
+      {view === "citations" && (
+        <section className="citation-atlas">
+          {!contextRun || !caseReport ? (
+            <div className="library-empty">
+              <FileText size={33} strokeWidth={1.2} />
+              <h2>暂无分析报告</h2>
+              {onOpenReport && (
+                <button className="secondary" onClick={() => onOpenReport()}>
+                  打开报告 <ArrowUpRight size={15} />
+                </button>
+              )}
+            </div>
+          ) : !focusCited.length ? (
+            <div className="library-empty">
+              <FileText size={33} strokeWidth={1.2} />
+              <h2>该分析暂无引用</h2>
+            </div>
+          ) : (
+            <div className="citation-cards">
+              {focusCited.map((e) => {
+                const values = (e.values || {}) as Paper & {
+                  snippet?: string;
+                };
+                return (
+                  <article className="citation-card" key={e.id}>
+                    <div className="citation-card-index">
+                      [{e.citation_number ?? "—"}]
+                    </div>
+                    <div className="citation-card-body">
+                      <div className="paper-meta">
+                        {values.year && (
+                          <span className="paper-year">{values.year}</span>
+                        )}
+                        {values.journal && (
+                          <span className="paper-journal">
+                            {values.journal}
+                          </span>
+                        )}
+                        {values.level && (
+                          <span className="paper-level">{values.level}</span>
+                        )}
+                      </div>
+                      <h3>
+                        <button
+                          disabled={busy || !values.id}
+                          onClick={() => {
+                            if (!values.id) return;
+                            void action(() =>
+                              openPaper({
+                                id: values.id!,
+                                title: values.title || e.statement,
+                                level: values.level || "摘要",
+                                year: values.year,
+                                journal: values.journal,
+                                snippet: values.snippet,
+                                url: values.url,
+                                doi: values.doi,
+                                pmid: values.pmid,
+                              }),
+                            );
+                          }}
+                        >
+                          {values.title || e.statement}
+                        </button>
+                      </h3>
+                      {values.snippet && (
+                        <p className="citation-excerpt">
+                          {values.snippet.slice(0, 220)}
+                          {values.snippet.length > 220 ? "…" : ""}
+                        </p>
+                      )}
+                      <div className="citation-card-actions">
+                        {onEvidence && (
+                          <button
+                            className="text-button"
+                            onClick={() => onEvidence(e)}
+                          >
+                            来源详情
+                          </button>
+                        )}
+                        {(values.url || values.id) && (
+                          <button
+                            className="text-button"
+                            disabled={busy}
+                            onClick={() => {
+                              if (values.url) {
+                                window.open(values.url, "_blank", "noreferrer");
+                                return;
+                              }
+                              if (!values.id) return;
+                              void action(() =>
+                                openPaper({
+                                  id: values.id!,
+                                  title: values.title || e.statement,
+                                  level: values.level || "摘要",
+                                  year: values.year,
+                                  journal: values.journal,
+                                  snippet: values.snippet,
+                                  url: values.url,
+                                  doi: values.doi,
+                                  pmid: values.pmid,
+                                }),
+                              );
+                            }}
+                          >
+                            打开原文 <ArrowUpRight size={14} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
         </section>
       )}
 
       {error && (
-        <p className="form-error" role="alert">
-          {error}
-        </p>
+        <div className="library-feedback error" role="alert">
+          <span>{error}</span>
+          <button
+            className="icon-button"
+            aria-label="关闭错误"
+            onClick={() => setError("")}
+          >
+            <X size={15} />
+          </button>
+        </div>
       )}
       {notice && (
-        <p role="status" className="alert info">
-          {notice}
-        </p>
+        <div className="library-feedback" role="status">
+          <Check size={15} />
+          <span>{notice}</span>
+          <button
+            className="icon-button"
+            aria-label="关闭提示"
+            onClick={() => setNotice("")}
+          >
+            <X size={15} />
+          </button>
+        </div>
       )}
 
-      <section>
-        {!visiblePapers.length ? (
-          <p className="muted">
-            {view === "cited"
-              ? "当前报告还没有形成通过核对的文献引用。"
-              : view === "starred"
-                ? "尚未收藏文献。检索后可收藏，供后续报告写作使用。"
-                : "暂无文献。可检索 PubMed，或导入本地文献库。"}
-          </p>
-        ) : (
-          visiblePapers.map((item) => {
-            const role = paperRole(item, citedPaperIds);
-            return (
-              <article className="literature-item" key={item.id + (item.chunk_id || "")}>
-                <h3>{item.title}</h3>
-                <p className="muted">
-                  {[item.year, item.journal].filter(Boolean).join(" · ")}
-                  {role && <span className="badge">{role}</span>}
-                  {item.level && <span className="badge">{item.level}</span>}
-                </p>
-                {(item.note || item.snippet) && (
-                  <p>{(item.note || item.snippet || "").slice(0, 280)}</p>
-                )}
-                <div className="form-actions">
-                  <button disabled={busy} onClick={() => void openPaper(item)}>
-                    阅读
-                  </button>
-                  {view !== "cited" && (
-                    <button
-                      disabled={busy}
-                      onClick={() =>
-                        void action(async () => {
-                          await choose(item, true);
-                          setNotice("已加入项目文献资产。");
-                        })
-                      }
-                    >
-                      <Star size={14} />
-                      收藏
-                    </button>
-                  )}
-                  {report && view !== "cited" && (
-                    <button
-                      disabled={busy || disabled || item.level === "仅题名"}
-                      onClick={() => void attach(item)}
-                    >
-                      用于报告证据
-                    </button>
-                  )}
-                </div>
-              </article>
-            );
-          })
-        )}
-        {(view === "library" || view === "starred") && total > offset + 30 && (
-          <button className="secondary" onClick={() => setOffset((x) => x + 30)}>
-            加载更多
-          </button>
-        )}
-      </section>
+      {view !== "citations" && (
+        <section
+          className="paper-list"
+          aria-label="文献列表"
+          aria-busy={papersLoading && view === "shelf"}
+        >
+          {papersLoading && view === "shelf" ? (
+            <div className="paper-loading" role="status">
+              <LoaderCircle className="spin" size={20} />
+              <span>加载中…</span>
+            </div>
+          ) : !visiblePapers.length ? (
+            <div className="library-empty">
+              <BookOpen size={33} strokeWidth={1.2} />
+              <h2>
+                {view === "discover"
+                  ? active
+                    ? "检索中…"
+                    : "开始检索"
+                  : filter
+                    ? "无匹配结果"
+                    : "暂无收藏"}
+              </h2>
+              {view === "shelf" && !filter && (
+                <button
+                  className="secondary"
+                  onClick={() => setView("discover")}
+                >
+                  去检索 <ArrowUpRight size={15} />
+                </button>
+              )}
+            </div>
+          ) : (
+            visiblePapers.map((item, index) => renderPaperRow(item, index))
+          )}
+        </section>
+      )}
+
+      {view === "shelf" && total > 0 && (
+        <footer className="library-pagination">
+          <span>
+            第 {offset + 1}–{Math.min(offset + 30, total)} 篇，共{" "}
+            {total.toLocaleString()} 篇
+          </span>
+          <div>
+            <button
+              className="secondary"
+              disabled={offset === 0 || papersLoading}
+              onClick={() => setOffset((x) => Math.max(0, x - 30))}
+            >
+              <ChevronLeft size={15} /> 上一页
+            </button>
+            <button
+              className="secondary"
+              disabled={offset + 30 >= total || papersLoading}
+              onClick={() => setOffset((x) => x + 30)}
+            >
+              下一页 <ChevronRight size={15} />
+            </button>
+          </div>
+        </footer>
+      )}
+
+      {importOpen && (
+        <Modal title="导入本地文献" onClose={() => setImportOpen(false)}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void action(async () => {
+                const t = await post<Task>(
+                  `/projects/${pid}/literature/import`,
+                  { path },
+                );
+                setTasks((ts) => [...ts, t]);
+                setTaskId(t.id);
+                setView("discover");
+                setImportOpen(false);
+              });
+            }}
+          >
+            <label>
+              文件夹路径
+              <input
+                aria-label="文献目录"
+                placeholder="留空则使用默认目录"
+                value={path}
+                onChange={(e) => setPath(e.target.value)}
+              />
+            </label>
+            {error && (
+              <p className="form-error" role="alert">
+                {error}
+              </p>
+            )}
+            {corpus && (
+              <p className="muted">本地库 {corpus.total.toLocaleString()} 篇</p>
+            )}
+            <div className="form-actions">
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => setImportOpen(false)}
+              >
+                取消
+              </button>
+              <button className="primary" disabled={busy || active}>
+                <FolderInput size={15} /> 开始导入
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
 
       {reader && (
-        <Modal title={reader.title} onClose={() => setReader(null)}>
-          <p className="muted">
-            {[reader.year, reader.journal, reader.pmid && `PMID ${reader.pmid}`]
-              .filter(Boolean)
-              .join(" · ")}
-          </p>
-          {reader.abstract && <p>{reader.abstract}</p>}
-          {(reader.chunks || []).slice(0, 4).map((chunk) => (
-            <div key={chunk.id} className="literature-item">
-              <strong>{chunk.location}</strong>
-              <p>{chunk.text.slice(0, 500)}</p>
+        <Modal wide title="阅读" onClose={() => setReader(null)}>
+          <div className="paper-reader">
+            <div className="paper-meta">
+              {[
+                reader.year,
+                reader.journal,
+                reader.pmid && `PMID ${reader.pmid}`,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </div>
-          ))}
-          <label>
-            备注
-            <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
-          </label>
-          <label>
-            标签
-            <input value={tags} onChange={(e) => setTags(e.target.value)} />
-          </label>
-          <div className="form-actions">
-            <button
-              className="primary"
-              disabled={busy}
-              onClick={() =>
-                void action(async () => {
-                  await choose(reader, true);
-                  setNotice("已保存到项目文献。");
-                  setReader(null);
-                })
-              }
-            >
-              保存到项目
-            </button>
-            {reader.url && (
-              <a className="secondary" href={reader.url} target="_blank" rel="noreferrer">
-                打开原文
-              </a>
+            <h2>{reader.title}</h2>
+            {reader.abstract && (
+              <section className="reader-section">
+                <h3>摘要</h3>
+                <p>{reader.abstract}</p>
+              </section>
             )}
+            {(reader.chunks || []).slice(0, 4).map((chunk) => (
+              <section key={chunk.id} className="reader-section">
+                <h3>{chunk.location}</h3>
+                <p>{chunk.text.slice(0, 500)}</p>
+              </section>
+            ))}
+            {error && (
+              <p className="form-error" role="alert">
+                {error}
+              </p>
+            )}
+            <div className="reader-notes">
+              <label>
+                笔记
+                <textarea
+                  rows={3}
+                  placeholder="与当前研究相关的笔记"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                />
+              </label>
+              <label>
+                标签
+                <input
+                  placeholder="逗号分隔"
+                  value={tags}
+                  onChange={(e) => setTags(e.target.value)}
+                />
+              </label>
+            </div>
+            <div className="form-actions reader-actions">
+              {reader.url && (
+                <a
+                  className="secondary"
+                  href={reader.url}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  原文 <ArrowUpRight size={15} />
+                </a>
+              )}
+              <button
+                className="secondary"
+                disabled={busy}
+                onClick={() =>
+                  void action(async () => {
+                    await choose(reader, !reader.selected);
+                    setNotice(reader.selected ? "已取消收藏" : "已收藏");
+                    setReader(null);
+                  })
+                }
+              >
+                <Star
+                  size={15}
+                  fill={reader.selected ? "currentColor" : "none"}
+                />
+                {reader.selected ? "取消收藏" : "收藏"}
+              </button>
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={() =>
+                  void action(async () => {
+                    await choose(reader, !!reader.selected);
+                    setNotice("已保存");
+                    setReader(null);
+                  })
+                }
+              >
+                <Check size={15} /> 保存笔记
+              </button>
+            </div>
           </div>
         </Modal>
       )}

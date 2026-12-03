@@ -1,3 +1,4 @@
+import { Select } from "./Select";
 import { useEffect, useRef, useState } from "react";
 
 import { BarChart, ScatterChart, SankeyChart } from "echarts/charts";
@@ -228,7 +229,7 @@ export function ResultCard({
               </label>
               <label>
                 配色
-                <select
+                <Select
                   value={settings.palette}
                   onChange={(e) =>
                     setSettings({
@@ -240,7 +241,7 @@ export function ResultCard({
                   <option value="forest">森林</option>
                   <option value="ocean">海洋</option>
                   <option value="earth">大地</option>
-                </select>
+                </Select>
               </label>
               <label>
                 分组显示顺序
@@ -403,7 +404,7 @@ export function RunLog({ pid, run }: { pid: string; run: Run }) {
           <small>{time(e.created_at)}</small> {e.message}
         </p>
       ))}
-      <select
+      <Select
         defaultValue=""
         onChange={(e) => {
           if (e.target.value)
@@ -418,7 +419,7 @@ export function RunLog({ pid, run }: { pid: string; run: Run }) {
             {s.id} · {s.skill}
           </option>
         ))}
-      </select>
+      </Select>
       {log && <pre>{log}</pre>}
     </div>
   );

@@ -1,3 +1,4 @@
+import { Select } from "./Select";
 import { useEffect, useState } from "react";
 import { Check, LoaderCircle, Sparkles } from "lucide-react";
 import { post, put, request } from "../api";
@@ -171,7 +172,7 @@ export function UnderstandingPanel({
         <div className="column-note">
           <label>
             或者，只解释某一列
-            <select
+            <Select
               aria-label="需要解释的列"
               value={column}
               onChange={(e) => setColumn(e.target.value)}
@@ -180,7 +181,7 @@ export function UnderstandingPanel({
               {fields.map((f) => (
                 <option key={f.name}>{f.name}</option>
               ))}
-            </select>
+            </Select>
           </label>
           {field && (
             <>
@@ -201,7 +202,7 @@ export function UnderstandingPanel({
                 </label>
                 <label>
                   用哪种方式理解
-                  <select
+                  <Select
                     value={field.role}
                     onChange={(e) =>
                       change({ role: e.target.value as FieldMeaning["role"] })
@@ -212,7 +213,7 @@ export function UnderstandingPanel({
                         {v}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
                 <label>
                   单位

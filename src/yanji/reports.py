@@ -528,7 +528,7 @@ def export_docx(report, path):
     document.styles["Normal"].paragraph_format.line_spacing = 1.4
     document.styles["Title"].font.color.rgb = RGBColor(0, 0, 0)
     document.add_paragraph(report["title"], "Title")
-    document.add_paragraph("研迹 · 研究报告")
+    document.add_paragraph("BioInsight · 研究报告")
     for entry in report["sections"]:
         document.add_heading(entry["title"], level=1)
         for line in entry["text"].splitlines():
@@ -684,7 +684,7 @@ def export_pdf(report, path):
     )
     story = [
         Paragraph(escape(report["title"]), title),
-        Paragraph("研迹 · 研究报告", caption),
+        Paragraph("BioInsight · 研究报告", caption),
         Spacer(1, 14),
     ]
     for entry in report["sections"]:
@@ -742,7 +742,7 @@ def export_pdf(report, path):
     def footer(canvas, doc):
         canvas.setFont("YanJi", 8)
         canvas.setFillColor(HexColor("#73827b"))
-        canvas.drawString(45, 28, "研迹 · " + report["run_id"][:12])
+        canvas.drawString(45, 28, "BioInsight · " + report["run_id"][:12])
         canvas.drawRightString(A4[0] - 45, 28, str(doc.page))
 
     SimpleDocTemplate(
@@ -753,7 +753,7 @@ def export_pdf(report, path):
         topMargin=44,
         bottomMargin=44,
         title=report["title"],
-        author="研迹",
+        author="BioInsight",
     ).build(story, onFirstPage=footer, onLaterPages=footer)
 
 
@@ -794,7 +794,7 @@ def export_repro(report, path):
         z.write(ROOT / "scripts/reproduce.py", "reproduce.py")
         z.writestr(
             "README.md",
-            "# 研迹分析复现包\n\n此包包含所选标准化数据，可能含研究数据，请妥善保管。\n\n使用 Conda 与 Python 3.12：\n```bash\nconda create -y -n yj_env python=3.12\nconda activate yj_env\npip install -r requirements.txt\npython reproduce.py\n```\n无需配置模型接口。结果保存到 reproduced/。参数和原始运行记录见 manifest.json。不同平台浮点误差允许在数值容差内比较。\n",
+            "# BioInsight分析复现包\n\n此包包含所选标准化数据，可能含研究数据，请妥善保管。\n\n使用 Conda 与 Python 3.12：\n```bash\nconda create -y -n yj_env python=3.12\nconda activate yj_env\npip install -r requirements.txt\npython reproduce.py\n```\n无需配置模型接口。结果保存到 reproduced/。参数和原始运行记录见 manifest.json。不同平台浮点误差允许在数值容差内比较。\n",
         )
 
 

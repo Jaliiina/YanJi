@@ -101,7 +101,10 @@ export function Workflow({
         onChange={setSources}
       />
       <section className="question-composer">
-        <h2>你希望从这些数据中了解什么？</h2>
+        <div className="composer-kicker">
+          <Sparkles size={15} /> RESEARCH QUESTION
+        </div>
+        <h2>你想从数据中，发现什么？</h2>
         <form
           onSubmit={(e) => {
             e.preventDefault();

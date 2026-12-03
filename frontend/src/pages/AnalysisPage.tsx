@@ -1,3 +1,4 @@
+import { Select } from "../components/Select";
 import {
   ArrowUpRight,
   Check,
@@ -6,10 +7,11 @@ import {
   LoaderCircle,
   RefreshCw,
   Square,
+  Trash2,
 } from "lucide-react";
 import { useState } from "react";
 import { post } from "../api";
-import { Empty, PageHead } from "../components/Common";
+import { Empty } from "../components/Common";
 import { ResultCard, RunLog } from "../components/Results";
 import type { WorkspacePageProps } from "./types";
 function time(s: string) {
@@ -30,6 +32,7 @@ const stateLabels: Record<string, string> = {
 };
 export function AnalysisPage({
   detail,
+  onDeleteRun,
   busy,
   setModal,
   plan,
@@ -51,13 +54,21 @@ export function AnalysisPage({
   const [revision, setRevision] = useState("");
   return (
     <>
-      <PageHead title="研究成果" />
+      <div className="page-heading report-page-heading">
+        <div>
+          <div className="eyebrow">RESULTS & REPORT</div>
+          <h1>
+            研究成果<span className="heading-period">.</span>
+          </h1>
+        </div>
+      </div>
       <div className="workspace-switch">
         <button className="selected">分析结果</button>
         <button onClick={() => setTab("report")}>论文与报告</button>
       </div>
       <div className="run-selector">
-        <select
+        <Select
+          aria-label="切换分析 case"
           value={currentRun?.id || ""}
           onChange={(e) => setRunId(e.target.value)}
         >
@@ -66,14 +77,30 @@ export function AnalysisPage({
           </option>
           {[...detail.runs].reverse().map((r) => (
             <option key={r.id} value={r.id}>
-              {time(r.created_at)} · {r.plan.objective.slice(0, 45)}
+              {time(r.created_at)} · {r.plan.objective}
             </option>
           ))}
-        </select>
+        </Select>
         {currentRun && (
           <span className={"status " + currentRun.status}>
             {currentRun.partial ? "部分完成" : stateLabels[currentRun.status]}
           </span>
+        )}{" "}
+        {currentRun && (
+          <button
+            className="case-delete-button"
+            disabled={
+              !!busy || ["queued", "running"].includes(currentRun.status)
+            }
+            title={
+              ["queued", "running"].includes(currentRun.status)
+                ? "先停止分析，再删除 case"
+                : "删除此分析 case"
+            }
+            onClick={() => onDeleteRun(currentRun)}
+          >
+            <Trash2 size={15} /> 删除 case
+          </button>
         )}
       </div>
       {currentRun ? (
@@ -196,15 +223,15 @@ export function AnalysisPage({
                 )}
                 <details className="details">
                   <summary>需要排查时查看详情</summary>
-                  <p className="muted">
-                    以下内容供定位问题；日常使用可忽略。
-                  </p>
+                  <p className="muted">以下内容供定位问题；日常使用可忽略。</p>
                   <pre>
                     {(
                       currentRun.results
                         .filter((r) => r.status === "failed")
                         .map((r) => r.failure?.message || r.summary)
-                        .join("\n\n") || currentRun.error || ""
+                        .join("\n\n") ||
+                      currentRun.error ||
+                      ""
                     ).slice(0, 1200)}
                   </pre>
                 </details>

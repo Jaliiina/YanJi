@@ -1,3 +1,4 @@
+import { Select } from "./Select";
 import { useState } from "react";
 
 import {
@@ -227,7 +228,7 @@ export function UploadPanel({
                 <div className="workbook-picker">
                   <label>
                     查看工作表
-                    <select
+                    <Select
                       aria-label="查看工作表"
                       value={item.options.sheet}
                       disabled={busy || item.done}
@@ -242,7 +243,7 @@ export function UploadPanel({
                       {item.sheets.map((sh) => (
                         <option key={sh.name}>{sh.name}</option>
                       ))}
-                    </select>
+                    </Select>
                   </label>
                   <button
                     className="text-button"
@@ -302,7 +303,7 @@ export function UploadPanel({
                       <>
                         <label>
                           分隔方式
-                          <select
+                          <Select
                             value={item.options.delimiter}
                             disabled={busy || item.done}
                             onChange={(e) =>
@@ -317,11 +318,11 @@ export function UploadPanel({
                             <option value="comma">逗号</option>
                             <option value="tab">制表符</option>
                             <option value="semicolon">分号</option>
-                          </select>
+                          </Select>
                         </label>
                         <label>
                           文字编码
-                          <select
+                          <Select
                             value={item.options.encoding}
                             disabled={busy || item.done}
                             onChange={(e) =>
@@ -335,13 +336,13 @@ export function UploadPanel({
                             <option value="auto">自动识别</option>
                             <option value="utf-8-sig">UTF-8</option>
                             <option value="gb18030">GB18030</option>
-                          </select>
+                          </Select>
                         </label>
                       </>
                     )}
                   <label>
                     这是什么表
-                    <select
+                    <Select
                       value={item.options.kind}
                       disabled={busy || item.done}
                       onChange={(e) =>
@@ -353,12 +354,12 @@ export function UploadPanel({
                       <option value="taxonomy">物种丰度矩阵</option>
                       <option value="functional">功能通路矩阵</option>
                       <option value="auto">自动识别</option>
-                    </select>
+                    </Select>
                   </label>
                   {item.options.kind !== "table" && (
                     <label>
                       用于对应样本的编号列
-                      <select
+                      <Select
                         value={item.options.id_column}
                         disabled={busy || item.done}
                         onChange={(e) =>
@@ -369,14 +370,14 @@ export function UploadPanel({
                         {item.columns.map((c) => (
                           <option key={c}>{c}</option>
                         ))}
-                      </select>
+                      </Select>
                     </label>
                   )}
                   {["taxonomy", "functional"].includes(item.options.kind) && (
                     <>
                       <label>
                         矩阵数值的单位
-                        <select
+                        <Select
                           value={item.options.unit}
                           disabled={busy || item.done}
                           onChange={(e) =>
@@ -388,7 +389,7 @@ export function UploadPanel({
                           <option value="percent">百分比（0–100）</option>
                           <option value="counts">整数计数</option>
                           <option value="other">其他标准化数值</option>
-                        </select>
+                        </Select>
                       </label>
                       <label className="check-label">
                         <input
@@ -645,7 +646,7 @@ function DatasetType({
       <div className="form-grid">
         <label>
           用途
-          <select
+          <Select
             value={kind}
             onChange={(e) => setKind(e.target.value as typeof kind)}
           >
@@ -653,30 +654,30 @@ function DatasetType({
             <option value="metadata">样本与指标</option>
             <option value="taxonomy">物种丰度</option>
             <option value="functional">功能通路</option>
-          </select>
+          </Select>
         </label>
         {kind === "metadata" && (
           <label>
             样本编号列
-            <select value={id} onChange={(e) => setId(e.target.value)}>
+            <Select value={id} onChange={(e) => setId(e.target.value)}>
               <option value="">自动识别</option>
               {dataset.columns.map((c) => (
                 <option key={c}>{c}</option>
               ))}
-            </select>
+            </Select>
           </label>
         )}
         {["taxonomy", "functional"].includes(kind) && (
           <>
             <label>
               单位
-              <select value={unit} onChange={(e) => setUnit(e.target.value)}>
+              <Select value={unit} onChange={(e) => setUnit(e.target.value)}>
                 <option value="auto">自动识别</option>
                 <option value="fraction">比例</option>
                 <option value="percent">百分比</option>
                 <option value="counts">计数</option>
                 <option value="other">其他标准化丰度</option>
-              </select>
+              </Select>
             </label>
             <label className="check-label">
               <input

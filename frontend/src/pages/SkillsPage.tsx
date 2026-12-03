@@ -1,3 +1,4 @@
+import { Select } from "../components/Select";
 import { useEffect, useState } from "react";
 import { ArrowRight, BarChart3, Network, Search } from "lucide-react";
 import { SourcePicker, StudyQuestions } from "../components/AnalysisInputs";
@@ -124,7 +125,7 @@ export function SkillsPage({
     return (
       <label>
         {label}
-        <select
+        <Select
           aria-label={label}
           value={String(params[key] || "")}
           onChange={(e) =>
@@ -135,7 +136,7 @@ export function SkillsPage({
           {columns.map((c) => (
             <option key={c}>{c}</option>
           ))}
-        </select>
+        </Select>
       </label>
     );
   }
@@ -185,7 +186,12 @@ export function SkillsPage({
   return (
     <>
       <div className="page-heading">
-        <h1>开始分析</h1>
+        <div>
+          <div className="eyebrow">RESEARCH TOOLKIT</div>
+          <h1>
+            分析工具<span className="heading-period">.</span>
+          </h1>
+        </div>
         <div className="tool-search">
           <Search size={17} />
           <input
@@ -197,8 +203,8 @@ export function SkillsPage({
         </div>
       </div>
       <div className="workspace-switch">
-        <button onClick={() => setTab("overview")}>描述研究问题</button>
-        <button className="selected">选择分析工具</button>
+        <button onClick={() => setTab("overview")}>智能分析</button>
+        <button className="selected">选择工具</button>
       </div>
       <SourcePicker
         datasets={detail.datasets}
@@ -241,7 +247,7 @@ export function SkillsPage({
               <>
                 <label>
                   数据
-                  <select
+                  <Select
                     value={datasetId}
                     onChange={(e) =>
                       setParams({ ...defaults, dataset_id: e.target.value })
@@ -252,7 +258,7 @@ export function SkillsPage({
                         {d.filename}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
                 {chosen.id === "field_distribution" ? (
                   <fieldset className="field-checks">
@@ -358,7 +364,7 @@ export function SkillsPage({
             ].includes(chosen.id) && (
               <label>
                 分类层级
-                <select
+                <Select
                   aria-label="分类层级"
                   value={params.rank || "species"}
                   onChange={(e) =>
@@ -373,7 +379,7 @@ export function SkillsPage({
                       {rank}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
             )}
             {[

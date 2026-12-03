@@ -1,18 +1,11 @@
 import {
-  Activity,
-  BookOpen,
   ChevronRight,
-  Database,
   Download,
   FileText,
-  FlaskConical,
-  Folder,
-  Layers3,
+  LoaderCircle,
   Plus,
   RefreshCw,
   Settings2,
-  ShieldCheck,
-  Trash2,
   X,
 } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
@@ -20,9 +13,11 @@ import { createRoot } from "react-dom/client";
 import { artifactUrl, post, put, request } from "./api";
 import { AnalysisPage } from "./pages/AnalysisPage";
 import { DataPage } from "./pages/DataPage";
+import { ProjectHome } from "./pages/ProjectHome";
 import { OverviewPage } from "./pages/OverviewPage";
 import { SkillsPage } from "./pages/SkillsPage";
 import "./styles.css";
+import "./design.css";
 import type {
   ChatBody,
   DatasetDetail,
@@ -36,6 +31,7 @@ import type {
 } from "./types";
 
 import { Modal } from "./components/Common";
+import { ResearchNavigation } from "./components/ResearchNavigation";
 import { DatasetPanel, UploadPanel } from "./components/DataWorkspace";
 import { ReportEditor } from "./components/ReportEditor";
 import { ProjectPage } from "./pages/ProjectPage";
@@ -74,6 +70,7 @@ function App() {
   const [detail, setDetail] = useState<Detail | null>(null),
     [tab, setTab] = useState<Tab>("project"),
     [skills, setSkills] = useState<Skill[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [modal, setModal] = useState<"new" | "upload" | "settings" | null>(null);
@@ -82,6 +79,8 @@ function App() {
     Project,
     "id" | "name"
   > | null>(null);
+  const [deleteRunTarget, setDeleteRunTarget] = useState<Run | null>(null);
+  const [deleteRunError, setDeleteRunError] = useState("");
   const [deleteError, setDeleteError] = useState("");
   function askDelete(project: Pick<Project, "id" | "name">) {
     setDeleteError("");
@@ -144,7 +143,11 @@ function App() {
     } else setDetail(null);
   }
   useEffect(() => {
-    refresh().catch((e) => setError(e.message));
+    refresh()
+      .catch((e) => setError(e.message))
+      .finally(() => {
+        if (detailRef.current === selected) setLoading(false);
+      });
     request<Skill[]>("/skills")
       .then(setSkills)
       .catch((e) => setError(e.message));
@@ -157,6 +160,7 @@ function App() {
   }, [detail?.runs.map((r) => r.status).join(","), selected]);
   function select(id: string) {
     detailRef.current = id;
+    setLoading(true);
     setDetail(null);
     setNotice("");
     setEvidence(null);
@@ -169,6 +173,7 @@ function App() {
   }
   function goHome() {
     detailRef.current = null;
+    setLoading(true);
     setSelected(null);
     setDetail(null);
     setRunId(null);
@@ -282,119 +287,57 @@ function App() {
     skills,
     defaults,
     openDataset,
+    onDeleteRun: (run: Run) => {
+      setDeleteRunError("");
+      setDeleteRunTarget(run);
+    },
   };
   return (
     <div className="app-shell">
-      <aside className="sidebar">
-        <a
-          className="brand"
-          href="#"
-          onClick={(e) => {
-            e.preventDefault();
-            goHome();
-          }}
-        >
-          <span className="brand-mark">
-            <FlaskConical size={23} />
-          </span>
-          <span>
-            研迹<small>智能科研工作台</small>
-          </span>
-        </a>
-        <div className="sidebar-label">
-          我的项目{" "}
-          <button aria-label="新建项目" onClick={() => void startResearch()}>
-            <Plus size={16} />
-          </button>
-        </div>
-        <button className="new-project" onClick={() => void startResearch()}>
-          <Plus size={16} /> 新建项目
-        </button>
-        <nav className="project-list">
-          {projects.map((p) => (
-            <button
-              key={p.id}
-              onClick={() => select(p.id)}
-              className={selected === p.id ? "project active" : "project"}
-            >
-              <Folder size={17} />
-              <span>{p.name}</span>
-              {p.synthetic && <i>示例</i>}
-            </button>
-          ))}
-        </nav>
-        {detail && (
-          <>
-            <div className="sidebar-label section-label">当前项目</div>
-            <nav className="section-nav">
-              {(
-                [
-                  ["project", Folder, "项目概览"],
-                  ["data", Database, "项目文件"],
-                  ["literature", BookOpen, "项目文献"],
-                  ["overview", Activity, "开始分析"],
-                  ["analysis", Layers3, "研究成果"],
-                ] as const
-              ).map(([id, Icon, label]) => (
-                <button
-                  key={id}
-                  className={
-                    tab === id ||
-                    (id === "overview" && tab === "skills") ||
-                    (id === "analysis" && tab === "report")
-                      ? "selected"
-                      : ""
-                  }
-                  onClick={() => setTab(id)}
-                >
-                  <Icon size={17} />
-                  {label}
-                </button>
-              ))}
-            </nav>
-          </>
-        )}
-        <div className="sidebar-bottom">
-          <div className="local-badge">
-            <span /> 本地研究环境 <ShieldCheck size={14} />
-          </div>
-          <button onClick={() => setModal("settings")}>
-            <Settings2 size={17} />
-            模型与连接
-          </button>
-          <div className="profile">
-            <div>研</div>
-            <span>
-              个人工作台<small>数据保存在这台电脑</small>
-            </span>
-          </div>
-        </div>
-      </aside>
+      <ResearchNavigation
+        projects={projects}
+        detail={detail}
+        selected={selected}
+        tab={tab}
+        onSelect={select}
+        onHome={goHome}
+        onCreate={startResearch}
+        onSettings={() => setModal("settings")}
+        onNavigate={setTab}
+      />
       <main className="workspace">
         <header className="topbar">
           <div className="breadcrumb">
-            项目空间 <ChevronRight size={14} />
-            <strong>{detail?.name || "欢迎使用研迹"}</strong>
-            {projects.length > 0 && (
-              <select
-                aria-label="切换研究"
-                className="mobile-project-selector"
-                value={selected || ""}
-                onChange={(e) => select(e.target.value)}
-              >
-                <option value="" disabled>
-                  选择研究
-                </option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
+            <button onClick={goHome}>研究空间</button>
+            {detail && (
+              <>
+                <ChevronRight size={13} />
+                <strong>{detail.name}</strong>
+                <ChevronRight size={13} />
+                <span className="breadcrumb-current">
+                  {
+                    {
+                      project: "概览",
+                      data: "数据",
+                      overview: "分析",
+                      skills: "分析工具",
+                      analysis: "研究结果",
+                      report: "研究报告",
+                      literature: "文献",
+                    }[tab]
+                  }
+                </span>
+              </>
             )}
-            {detail?.synthetic && <span className="badge">合成示例</span>}
           </div>
           <div className="top-actions">
+            <button
+              className="mobile-settings"
+              aria-label="模型与连接"
+              onClick={() => setModal("settings")}
+            >
+              <Settings2 size={17} />
+            </button>
             <button
               className="mobile-new-project"
               aria-label="新建项目"
@@ -403,9 +346,10 @@ function App() {
               <Plus size={17} />
             </button>
             <span className="saved">
-              <span /> 本地保存
+              <span /> 数据保存在本地
             </span>
             <button
+              aria-label="刷新项目"
               title="刷新"
               onClick={() => refresh().catch((e) => setError(e.message))}
             >
@@ -416,72 +360,35 @@ function App() {
         {error && (
           <div role="alert" className="alert error">
             <span>{error}</span>
-            <button onClick={() => setError("")}>
+            <button aria-label="关闭错误提示" onClick={() => setError("")}>
               <X size={16} />
             </button>
           </div>
         )}
         {notice && (
-          <div className="alert info">
+          <div role="status" className="alert info">
             <span>{notice}</span>
-            <button onClick={() => setNotice("")}>
+            <button aria-label="关闭提示" onClick={() => setNotice("")}>
               <X size={16} />
             </button>
           </div>
         )}
-        {!detail ? (
-          <div className="welcome research-welcome project-home">
-            <div className="page-heading">
-              <div>
-                <div className="eyebrow">研迹 · 个人科研工作台</div>
-                <h1>我的项目</h1>
-              </div>
-              <button className="primary" onClick={() => startResearch()}>
-                <Plus size={18} />
-                新建项目
-              </button>
-            </div>
-            {projects.length ? (
-              <div className="project-home-grid">
-                {projects.map((p) => (
-                  <div className="project-card-shell" key={p.id}>
-                    <button
-                      onClick={() => select(p.id)}
-                      className="project-home-card"
-                    >
-                      <Folder size={23} />
-                      <h2>{p.name}</h2>
-                      <p>{p.description || "暂无备注"}</p>
-                      <span>
-                        打开项目 <ChevronRight size={15} />
-                      </span>
-                    </button>
-                    <button
-                      className="project-card-delete"
-                      aria-label={`删除项目「${p.name}」`}
-                      title="删除项目"
-                      disabled={!!busy}
-                      onClick={() => askDelete(p)}
-                    >
-                      <Trash2 size={17} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="first-project">
-                <Folder size={36} />
-                <h2>从一个项目开始</h2>
-                <p>给研究起个名字，把文件、分析和成果放在一起。</p>
-                <button className="primary" onClick={() => startResearch()}>
-                  创建第一个项目
-                </button>
-              </div>
-            )}
+        {loading ? (
+          <div className="workspace-loading" role="status">
+            <LoaderCircle size={24} className="spin" />
+            <p>正在打开研究空间…</p>
           </div>
+        ) : !detail ? (
+          <ProjectHome
+            projects={projects}
+            busy={busy}
+            onCreate={startResearch}
+            onOpen={select}
+            onDelete={askDelete}
+          />
         ) : (
           <div className="work-columns full">
-            <div className="main-scroll">
+            <div className={"main-scroll page-" + tab}>
               {tab === "project" && (
                 <ProjectPage
                   {...pageProps}
@@ -496,26 +403,36 @@ function App() {
                   )}
                   {tab === "data" && <DataPage {...pageProps} />}
                   {tab === "literature" && (
-                    <>
-                      <div className="page-heading">
-                        <h1>项目文献</h1>
-                        <p className="muted">
-                          本项目的科学证据中心：收藏、阅读并追溯报告引用。
-                        </p>
-                      </div>
-                      <LiteraturePanel
-                        key={detail.id}
-                        pid={detail.id}
-                        standalone
-                        report={latestReport}
-                      />
-                    </>
+                    <LiteraturePanel
+                      key={detail.id}
+                      pid={detail.id}
+                      standalone
+                      report={latestReport}
+                      reports={detail.reports}
+                      runs={detail.runs}
+                      analysisRun={currentRun}
+                      onDeleteRun={(run) => {
+                        setDeleteRunError("");
+                        setDeleteRunTarget(run);
+                      }}
+                      onEvidence={setEvidence}
+                      onSelectRun={setRunId}
+                      onOpenReport={(runId) => {
+                        if (runId) setRunId(runId);
+                        setTab("report");
+                      }}
+                    />
                   )}
                   {tab === "analysis" && <AnalysisPage {...pageProps} />}
                   {tab === "report" && (
                     <>
-                      <div className="page-heading">
-                        <h1>研究成果</h1>
+                      <div className="page-heading report-page-heading">
+                        <div>
+                          <div className="eyebrow">RESULTS & REPORT</div>
+                          <h1>
+                            研究成果<span className="heading-period">.</span>
+                          </h1>
+                        </div>
                       </div>
                       <div className="workspace-switch">
                         <button onClick={() => setTab("analysis")}>
@@ -532,6 +449,7 @@ function App() {
                           onSave={refresh}
                           onError={setError}
                           onEvidence={setEvidence}
+                          onOpenLiterature={() => setTab("literature")}
                         />
                       ) : (
                         <div className="writing-start">
@@ -578,6 +496,83 @@ function App() {
           </div>
         )}
       </main>
+      {deleteRunTarget && selected && (
+        <Modal
+          title="删除分析 case"
+          onClose={() => {
+            if (busy !== "delete-run") setDeleteRunTarget(null);
+          }}
+        >
+          <p className="delete-case-objective">
+            {deleteRunTarget.plan.objective}
+          </p>
+          <p className="project-delete-note">
+            此分析及其关联报告将被删除，原始数据和其他 case
+            保留。此操作不能撤销。
+          </p>
+          {deleteRunError && (
+            <p className="form-error" role="alert">
+              {deleteRunError}
+            </p>
+          )}
+          <div className="form-actions">
+            <button
+              className="secondary"
+              disabled={busy === "delete-run"}
+              onClick={() => setDeleteRunTarget(null)}
+            >
+              取消
+            </button>
+            <button
+              className="danger-button"
+              disabled={!!busy}
+              onClick={() =>
+                void action("delete-run", async () => {
+                  const target = deleteRunTarget;
+                  const projectId = selected;
+                  try {
+                    await request(`/projects/${projectId}/runs/${target.id}`, {
+                      method: "DELETE",
+                    });
+                  } catch (error) {
+                    setDeleteRunError(
+                      error instanceof Error ? error.message : String(error),
+                    );
+                    return;
+                  }
+                  setDeleteRunTarget(null);
+                  if (detailRef.current === projectId) {
+                    setRunId((previous) =>
+                      previous === target.id ? null : previous,
+                    );
+                    setEvidence(null);
+                    setDetail((previous) =>
+                      previous && previous.id === projectId
+                        ? {
+                            ...previous,
+                            runs: previous.runs.filter(
+                              (run) => run.id !== target.id,
+                            ),
+                            reports: previous.reports.filter(
+                              (report) => report.run_id !== target.id,
+                            ),
+                            plans: previous.plans.filter(
+                              (plan) => plan.id !== target.plan_id,
+                            ),
+                          }
+                        : previous,
+                    );
+                    setNotice("已删除分析 case 及其关联报告。");
+                    await refresh();
+                  }
+                })
+              }
+            >
+              {busy === "delete-run" ? "正在删除…" : "删除 case"}
+            </button>
+          </div>
+        </Modal>
+      )}
       {deleteTarget && (
         <Modal
           title="删除项目"

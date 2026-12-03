@@ -1,3 +1,4 @@
+import { Select } from "./Select";
 import { useEffect, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import type { Clarification, Dataset } from "../types";
@@ -92,7 +93,9 @@ export function ClarifyForm({
       ),
     ).size > 1;
   function optionLabel(dataset_id: string, field: string) {
-    const name = datasets.find((dataset) => dataset.id === dataset_id)?.filename;
+    const name = datasets.find(
+      (dataset) => dataset.id === dataset_id,
+    )?.filename;
     return severalFiles && name ? `${name} · ${field}` : field;
   }
   // A unit or order question that belongs to a research phrase follows the column chosen for it.
@@ -162,7 +165,7 @@ export function ClarifyForm({
             {card.kind === "bind_field" && (
               <label>
                 使用的列
-                <select
+                <Select
                   aria-label={`${card.concept || "这一项"}使用的列`}
                   value={
                     draft.field ? token(draft.dataset_id, draft.field) : ""
@@ -190,7 +193,7 @@ export function ClarifyForm({
                       {optionLabel(option.dataset_id, option.field)}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
             )}
             {card.kind === "unit" && (
@@ -276,7 +279,7 @@ export function ClarifyForm({
               ((card.items || []).length > 8 && (card.max_pick || 1) === 1 ? (
                 <label>
                   选择一项
-                  <select
+                  <Select
                     aria-label={card.prompt}
                     value={draft.values[0] || ""}
                     onChange={(event) =>
@@ -291,7 +294,7 @@ export function ClarifyForm({
                         {item.label || item.value}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
               ) : (
                 <div
@@ -322,7 +325,7 @@ export function ClarifyForm({
                 return (
                   <label className="sample-match" key={item.value}>
                     <span>{item.value}</span>
-                    <select
+                    <Select
                       aria-label={`${item.value} 对应的记录`}
                       value={draft.mapping[item.value] || ""}
                       onChange={(event) =>
@@ -342,7 +345,7 @@ export function ClarifyForm({
                             对应 {name}
                           </option>
                         ))}
-                    </select>
+                    </Select>
                   </label>
                 );
               })}

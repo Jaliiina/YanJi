@@ -9,6 +9,7 @@ import type {
 } from "../types";
 export interface WorkspacePageProps {
   detail: Detail;
+  onDeleteRun: (run: Run) => void;
   fileId: string | null;
   setFileId: (value: string | null) => void;
   busy: string;

@@ -136,3 +136,29 @@ def update(record_id, **patch):
         row.data = {**row.data, **patch}
         db.flush()
         return serialize(row)
+
+
+def purge_run(project_id, run_id):
+    """Delete a finished analysis and its owned records; preserve shared inputs/artifacts."""
+    from sqlalchemy import select
+
+    with session() as database:
+        database.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        row = database.get(Record, run_id)
+        if row is None or row.kind != "run" or row.project_id != project_id:
+            raise KeyError("记录不存在")
+        if row.data.get("status") in {"queued", "running"} or row.data.get("child_pid"):
+            raise ValueError("分析仍在执行，请先停止分析再删除。")
+        plan_id = row.data.get("plan_id")
+        records = list(database.scalars(select(Record).where(Record.project_id == project_id)))
+        for record in records:
+            if record.kind in {"report", "event", "cache"} and record.data.get("run_id") == run_id:
+                database.delete(record)
+        # A deleted case must not reappear as the latest proposed plan.
+        if plan_id and not any(r.kind == "run" and r.id != run_id and r.data.get("plan_id") == plan_id for r in records):
+            plan = database.get(Record, plan_id)
+            if plan is not None and plan.kind == "plan" and plan.project_id == project_id:
+                database.delete(plan)
+        database.delete(row)
+        # Files and artifact records can be referenced by another case via cache
+        # reuse. They remain until their enclosing project is deleted.

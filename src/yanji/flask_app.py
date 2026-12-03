@@ -54,6 +54,10 @@ def create_app():
         logging.getLogger(__name__).error("unhandled KeyError", exc_info=error)
         return jsonify(detail="服务器内部错误。"), 500
 
+    @app.get("/favicon.svg")
+    def favicon():
+        return send_from_directory(ROOT / "frontend/dist", "favicon.svg")
+
     @app.get("/")
     def index():
         return send_from_directory(ROOT / "frontend/dist", "index.html")

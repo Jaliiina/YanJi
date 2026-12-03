@@ -40,7 +40,11 @@ export function DataPage({
     <>
       <div className="page-heading">
         <div>
-          <h1>项目文件</h1>
+          <div className="eyebrow">YOUR RESEARCH MATERIALS</div>
+          <h1>
+            研究数据<span className="heading-period">.</span>
+          </h1>
+          <p>上传、预览和整理本次研究使用的数据。</p>
         </div>
         <button className="primary" onClick={() => setModal("upload")}>
           <Plus size={16} />
@@ -119,7 +123,7 @@ export function DataPage({
             </section>
           </div>
           <div className="files-next">
-            <span>文件放好后，告诉研迹你想研究什么。</span>
+            <span>文件放好后，告诉BioInsight你想研究什么。</span>
             <button className="primary" onClick={() => setTab("overview")}>
               下一步：开始分析 <ArrowRight size={16} />
             </button>

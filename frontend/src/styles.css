@@ -3,15 +3,15 @@
   font-family:
     -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei",
     sans-serif;
-  color: #223e33;
-  background: #f5f7f3;
+  color: #282e2b;
+  background: #f8f9f6;
   font-size: 15px;
   font-synthesis: none;
-  --ink: #223e33;
-  --muted: #728176;
-  --line: #dfe6dc;
-  --green: #246344;
-  --wash: #edf3e8;
+  --ink: #282e2b;
+  --muted: #747c76;
+  --line: #e3e6df;
+  --green: #245448;
+  --wash: #edf2ee;
 }
 * {
   box-sizing: border-box;
@@ -22,14 +22,14 @@ body {
 button,
 input,
 textarea,
-select {
+.select-control {
   font: inherit;
   color: inherit;
 }
 button,
 a,
 input,
-select,
+.select-control,
 textarea {
   outline-offset: 4px;
 }
@@ -74,10 +74,10 @@ p {
   line-height: 1.75;
 }
 input,
-select,
+.select-control,
 textarea {
   background: #fff;
-  border: 1px solid #dbe3d7;
+  border: 1px solid #dce1da;
   border-radius: 7px;
   padding: 11px 12px;
   width: 100%;
@@ -85,8 +85,8 @@ textarea {
 }
 input:focus,
 textarea:focus,
-select:focus {
-  outline: 2px solid #a3c49d;
+.select-control:focus {
+  outline: 2px solid #9cb9ac;
   border-color: transparent;
 }
 textarea {
@@ -100,7 +100,7 @@ label {
   font-size: 14px;
 }
 label > input,
-label > select,
+label > .select-control,
 label > textarea {
   margin-top: 7px;
 }
@@ -193,7 +193,7 @@ small {
   background: #faf0e4;
 }
 .status.running {
-  background: #e3efe2;
+  background: #e5eee8;
 }
 .disabled {
   pointer-events: none;
@@ -207,7 +207,7 @@ small {
 .sidebar {
   width: 218px;
   min-width: 218px;
-  background: #eef2e9;
+  background: #f2f3ed;
   border-right: 1px solid var(--line);
   padding: 29px 16px 0;
   display: flex;
@@ -229,7 +229,7 @@ small {
   width: 39px;
   height: 39px;
   border-radius: 12px;
-  background: #dce9d6;
+  background: #e4ece5;
   color: var(--green);
 }
 .brand small {
@@ -282,7 +282,7 @@ small {
   text-overflow: ellipsis;
 }
 .project.active {
-  background: #dfe9d8;
+  background: #e5ece6;
   font-weight: 600;
 }
 .project i {
@@ -306,12 +306,12 @@ small {
   font-size: 14px;
 }
 .section-nav button:hover {
-  background: #e5ebdf;
+  background: #e9ede7;
 }
 .section-nav button.selected {
-  background: #d7e5cf;
+  background: #e3ebe5;
   font-weight: 650;
-  color: #214e32;
+  color: #245448;
 }
 .section-nav button span {
   margin-left: auto;
@@ -537,7 +537,7 @@ td {
 th {
   font-weight: 500;
   color: var(--muted);
-  background: #f7f9f3;
+  background: #f5f6f2;
 }
 tbody tr:last-child td {
   border-bottom: 0;
@@ -958,7 +958,7 @@ tbody tr:last-child td {
   min-width: 150px;
 }
 .meaning-table input,
-.meaning-table select {
+.meaning-table .select-control {
   font-size: 13px;
   padding: 9px 8px;
 }
@@ -1094,7 +1094,7 @@ tbody tr:last-child td {
   gap: 15px;
   margin-bottom: 24px;
 }
-.run-selector select {
+.run-selector .select-control {
   max-width: 620px;
 }
 .run-summary h2 {
@@ -1294,7 +1294,7 @@ tbody tr:last-child td {
 .run-log small {
   margin-right: 12px;
 }
-.run-log select {
+.run-log .select-control {
   margin-top: 15px;
 }
 .empty {
@@ -1337,7 +1337,7 @@ tbody tr:last-child td {
   flex-wrap: wrap;
   margin-bottom: 19px;
 }
-.report-toolbar select {
+.report-toolbar .select-control {
   max-width: 470px;
   margin-right: auto;
 }
@@ -1833,7 +1833,7 @@ tbody tr:last-child td {
   .run-selector {
     align-items: flex-start;
   }
-  .report-toolbar select {
+  .report-toolbar .select-control {
     max-width: 100%;
   }
   .interactive-chart {
@@ -1880,7 +1880,7 @@ tbody tr:last-child td {
   gap: 9px;
   margin: 8px 0 22px;
 }
-.literature-query select {
+.literature-query .select-control {
   max-width: 140px;
 }
 .literature-query button {
@@ -1967,7 +1967,7 @@ tbody tr:last-child td {
   .literature-query input {
     flex-basis: 100%;
   }
-  .literature-query select {
+  .literature-query .select-control {
     flex: 1;
     max-width: none;
   }
@@ -1977,7 +1977,7 @@ tbody tr:last-child td {
   text-align: left;
 }
 .welcome-entry-grid > button:hover {
-  background: #edf3e8;
+  background: #edf2ee;
 }
 .run-source {
   margin-top: -10px;
@@ -2051,7 +2051,7 @@ tbody tr:last-child td {
   justify-content: center;
   flex-direction: column;
   gap: 18px;
-  background: #edf3e7;
+  background: #f2f5ef;
   border: 1px solid #dce7d3;
   border-radius: 12px;
   margin-top: 30px;
@@ -2075,8 +2075,8 @@ tbody tr:last-child td {
   align-items: center;
   justify-content: space-between;
   gap: 25px;
-  background: #eaf1e3;
-  border: 1px solid #d4e1cb;
+  background: #eef2eb;
+  border: 1px solid #dae2d8;
   border-radius: 11px;
   padding: 29px;
   margin-bottom: 27px;
@@ -2123,7 +2123,7 @@ tbody tr:last-child td {
   flex-shrink: 0;
   border-radius: 50%;
   color: var(--green);
-  background: #e4eddb;
+  background: #e9eee6;
   font-size: 12px;
 }
 .project-route h3 {
@@ -2195,7 +2195,7 @@ tbody tr:last-child td {
   color: var(--muted);
 }
 .workspace-switch > button.selected {
-  background: #e2ecd9;
+  background: #e7eee8;
   color: var(--green);
   font-weight: 600;
 }
@@ -2208,7 +2208,7 @@ tbody tr:last-child td {
   align-items: center;
   justify-content: center;
   gap: 18px;
-  background: #fafcf7;
+  background: #fbfcf9;
   text-align: center;
   padding: 30px;
 }
@@ -2248,7 +2248,7 @@ tbody tr:last-child td {
   margin-bottom: 6px;
 }
 .file-browser > nav > button.selected {
-  background: #e1ebd8;
+  background: #e6ede7;
 }
 .file-browser > nav svg {
   flex-shrink: 0;
@@ -2333,7 +2333,7 @@ tbody tr:last-child td {
   font-size: 13px;
   color: var(--muted);
   padding: 12px;
-  background: #f5f8f0;
+  background: #f6f7f3;
   border-radius: 5px;
   overflow-wrap: anywhere;
 }
@@ -2352,8 +2352,8 @@ tbody tr:last-child td {
 }
 .analysis-inputs {
   padding: 21px 24px;
-  background: #edf2e8;
-  border: 1px solid #dce5d5;
+  background: #f0f3ed;
+  border: 1px solid #dfe5db;
   border-radius: 9px;
   margin-bottom: 25px;
 }
@@ -2395,15 +2395,15 @@ tbody tr:last-child td {
   margin-bottom: 20px;
 }
 .question-composer textarea {
-  background: #f9fbf5;
+  background: #fbfcf9;
   min-height: 115px;
   padding: 15px;
   font-size: 15px;
 }
 .task-question {
   padding: 23px;
-  background: #f4f7ee;
-  border: 1px solid #dbe5d0;
+  background: #f3f5ef;
+  border: 1px solid #dfe5da;
   border-radius: 8px;
   margin: 23px 0;
 }
@@ -2627,7 +2627,7 @@ tbody tr:last-child td {
 .cohort-preview {
   margin-top: 14px;
   padding: 16px 20px;
-  background: #f2f6ef;
+  background: #f3f5f0;
   border-radius: 12px;
   display: grid;
   gap: 10px;
@@ -2798,7 +2798,7 @@ tbody tr:last-child td {
   .literature-body .section-title {
     flex-wrap: wrap;
   }
-  .literature-body .section-title select {
+  .literature-body .section-title .select-control {
     max-width: 100%;
   }
 }

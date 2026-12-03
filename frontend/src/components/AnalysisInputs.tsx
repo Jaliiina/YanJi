@@ -1,3 +1,4 @@
+import { Select } from "./Select";
 import { useEffect, useState } from "react";
 import { request } from "../api";
 import type { Dataset, DatasetDetail, Parameters, Project } from "../types";
@@ -101,10 +102,13 @@ export function StudyQuestions({
   return (
     <section className="task-question">
       <h3>你想比较哪些组？</h3>
-      <p>分组从「{md.filename}」的实际内容中选择，只用于本次比较。至少选两组，也可选三组及以上。</p>
+      <p>
+        分组从「{md.filename}
+        」的实际内容中选择，只用于本次比较。至少选两组，也可选三组及以上。
+      </p>
       <label>
         哪一列记录了组别？
-        <select
+        <Select
           aria-label="记录组别的列"
           value={study.group_column || ""}
           onChange={(e) =>
@@ -118,7 +122,7 @@ export function StudyQuestions({
           {file?.columns.map((c) => (
             <option key={c}>{c}</option>
           ))}
-        </select>
+        </Select>
       </label>
       {study.group_column && (
         <>
