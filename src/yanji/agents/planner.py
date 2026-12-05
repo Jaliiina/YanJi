@@ -199,7 +199,7 @@ def _draft_by_stages(state, messages):
                 {
                     "role": "user",
                     "content": (
-                        "骨架仍然过长。只返回 JSON {\"steps\":[...]}，"
+                        '骨架仍然过长。只返回 JSON {"steps":[...]}，'
                         "每步仅 id、skill、reason（20字以内）、depends_on、cohort_from。"
                         "不要 parameters，不要 program。"
                     ),
@@ -244,11 +244,10 @@ def _program_for_step(state, messages, outline, step):
     }
     ask = (
         "只补全这一个 custom_analysis 步骤，返回 JSON "
-        "{\"program\":{\"method\",\"inputs\",\"requirements\",\"outputs\",\"requires_independent\"}}。"
+        '{"program":{"method","inputs","requirements","outputs","requires_independent"}}。'
         "code 不要写。method 不超过 300 字；requirements 最多 4 条，每条一句；"
         "outputs 只写 name、kind、title、columns、min_rows。"
-        "inputs 只能填本次原始文件 ID。研究目标："
-        + json.dumps(brief, ensure_ascii=False)
+        "inputs 只能填本次原始文件 ID。研究目标：" + json.dumps(brief, ensure_ascii=False)
     )
     try:
         spec = agent.model_json([*messages, {"role": "user", "content": ask}], max_tokens=3000)
@@ -261,7 +260,8 @@ def _program_for_step(state, messages, outline, step):
                 *messages,
                 {
                     "role": "user",
-                    "content": ask + " 上一次程序被截断。method 不超过 120 字，requirements 最多 2 条。",
+                    "content": ask
+                    + " 上一次程序被截断。method 不超过 120 字，requirements 最多 2 条。",
                 },
             ],
             max_tokens=1500,
@@ -360,8 +360,7 @@ def draft(state, repair_feedback=""):
                 retry = (
                     "分步生成后仍被长度截断。请返回更短但完整的 JSON，保留用户要求的全部分支："
                     "不要写任何 Python，program.code 留空；每个 method 不超过 200 字；"
-                    "每步 requirements 最多 3 条且每条一句话。错误："
-                    + str(exc)[:300]
+                    "每步 requirements 最多 3 条且每条一句话。错误：" + str(exc)[:300]
                 )
             else:
                 retry = "上次方案未通过检查，请重新生成完整 JSON。错误：" + str(exc)[:500]

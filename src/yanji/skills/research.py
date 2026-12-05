@@ -255,7 +255,9 @@ def correction(table, params):
 
 
 def _clean_text(series):
-    return series.map(lambda v: np.nan if pd.isna(v) or str(v).strip() in MISSING else str(v).strip())
+    return series.map(
+        lambda v: np.nan if pd.isna(v) or str(v).strip() in MISSING else str(v).strip()
+    )
 
 
 def _is_categorical(series, role):
@@ -643,7 +645,8 @@ def associations(ctx, kind):
     for predictor in x:
         if _is_categorical(x[predictor], roles.get(predictor)):
             separated.extend(
-                f"「{name}」" for name in _separated_covariates(
+                f"「{name}」"
+                for name in _separated_covariates(
                     x[predictor], meta, ctx.params.covariates, ctx.params.categorical_covariates
                 )
             )
@@ -721,9 +724,7 @@ def associations(ctx, kind):
         + f"，{not_estimable} 个不可估计；BH q≤{ctx.params.alpha:g} 的结果 {qsignificant} 个。"
     )
     if ctx.params.adjustment == "none":
-        summary = (
-            f"请求 {len(table)} 个模型，实际估计 {tested} 个；未进行多重检验校正，不能把原始p值当作q值。"
-        )
+        summary = f"请求 {len(table)} 个模型，实际估计 {tested} 个；未进行多重检验校正，不能把原始p值当作q值。"
     metrics = {
         "requested_models": len(table),
         "tested": tested,

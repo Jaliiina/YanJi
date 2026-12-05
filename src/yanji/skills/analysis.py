@@ -323,11 +323,17 @@ def without_empty_compositions(ctx, matrix, groups=None):
     note = f"{len(empty)} 个样本丰度全为零，已从距离计算中排除：{', '.join(empty)}。"
     if groups is not None:
         affected = groups.reindex(empty).dropna()
-        remain = groups.drop(index=[i for i in groups.index if str(i) in set(empty)], errors="ignore")
-        note += "受影响组：" + "、".join(f"{name} {int(count)} 个" for name, count in affected.value_counts().items())
-        note += "。排除后各组：" + "、".join(
-            f"{name} {int(count)} 个" for name, count in remain.value_counts().items()
-        ) + "。"
+        remain = groups.drop(
+            index=[i for i in groups.index if str(i) in set(empty)], errors="ignore"
+        )
+        note += "受影响组：" + "、".join(
+            f"{name} {int(count)} 个" for name, count in affected.value_counts().items()
+        )
+        note += (
+            "。排除后各组："
+            + "、".join(f"{name} {int(count)} 个" for name, count in remain.value_counts().items())
+            + "。"
+        )
         groups = groups.reindex(kept.index).dropna()
         kept = kept.loc[groups.index]
     ctx.warnings.append(note)

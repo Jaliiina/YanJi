@@ -295,11 +295,7 @@ def _interpretation_violations(text, dossier):
     """Reject claims the analysis evidence does not support. Legal zeros are not claims."""
     problems = []
     evidence = json.dumps(dossier, ensure_ascii=False)
-    if (
-        dossier.get("synthetic")
-        and _SYNTHETIC_AS_REAL.search(text)
-        and "合成" not in text
-    ):
+    if dossier.get("synthetic") and _SYNTHETIC_AS_REAL.search(text) and "合成" not in text:
         problems.append("合成数据必须标明合成，不能写成真实患者、临床试验或已确认发现。")
     if _DOSE_CLAIM.search(text) and not re.search(r"Jonckheere|趋势检验|trend", evidence, re.I):
         problems.append("未做趋势或剂量反应检验，不能写剂量依赖或剂量反应。")

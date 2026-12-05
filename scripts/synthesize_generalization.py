@@ -76,8 +76,7 @@ def medians(values, labels):
     labels = pd.Series(labels).reset_index(drop=True)
     values = pd.Series(pd.to_numeric(values, errors="coerce")).reset_index(drop=True)
     return {
-        str(name): round(float(values[labels == name].median()), 3)
-        for name in pd.unique(labels)
+        str(name): round(float(values[labels == name].median()), 3) for name in pd.unique(labels)
     }
 
 
@@ -133,9 +132,10 @@ def clinic_three_arm(rng):
         }
     )
     frame.loc[[3, 17], "BMI"] = np.nan
-    ok = kw_p(frame["症状评分"], frame["治疗臂"]) < 1e-6 and kw_p(
-        frame["收缩压"], frame["治疗臂"]
-    ) > 0.2
+    ok = (
+        kw_p(frame["症状评分"], frame["治疗臂"]) < 1e-6
+        and kw_p(frame["收缩压"], frame["治疗臂"]) > 0.2
+    )
     return frame, ok
 
 
@@ -274,10 +274,14 @@ def repeated_visits(rng):
     paired_change = follow.reindex(baseline.index) - baseline
     unpaired_gap = float(baseline.median() - follow.median())
     paired = frame["受试者编号"].duplicated().sum() == 16
-    return frame, float(paired_change.median()) < -15 and paired, {
-        "配对差值中位数_随访减基线": float(paired_change.median()),
-        "两组中位数之差_基线减随访": unpaired_gap,
-    }
+    return (
+        frame,
+        float(paired_change.median()) < -15 and paired,
+        {
+            "配对差值中位数_随访减基线": float(paired_change.median()),
+            "两组中位数之差_基线减随访": unpaired_gap,
+        },
+    )
 
 
 def confounded_scales(rng):
@@ -301,12 +305,16 @@ def confounded_scales(rng):
     adj_fatigue = residual_mw(frame["疲劳评分"], frame["年龄"], frame["暴露情况"], "接触", "未接触")
     adj_sleep = residual_mw(frame["睡眠评分"], frame["年龄"], frame["暴露情况"], "接触", "未接触")
     ok = crude_fatigue < 0.01 and crude_sleep < 0.01 and adj_fatigue > 0.2 and adj_sleep < 0.01
-    return frame, ok, {
-        "疲劳评分_未校正_p": crude_fatigue,
-        "疲劳评分_按年龄残差后_p": adj_fatigue,
-        "睡眠评分_未校正_p": crude_sleep,
-        "睡眠评分_按年龄残差后_p": adj_sleep,
-    }
+    return (
+        frame,
+        ok,
+        {
+            "疲劳评分_未校正_p": crude_fatigue,
+            "疲劳评分_按年龄残差后_p": adj_fatigue,
+            "睡眠评分_未校正_p": crude_sleep,
+            "睡眠评分_按年龄残差后_p": adj_sleep,
+        },
+    )
 
 
 def edge_cases(rng):
@@ -368,9 +376,7 @@ def main():
     exported_meta = pd.read_csv(OUT / meta_path, sep="\t")
     exported_tax = pd.read_csv(OUT / tax_path, sep="\t", index_col=0)
     marker_row = exported_tax.loc[:, exported_meta["样本编号"].astype(str)]
-    rho_outcome = float(
-        spearmanr(exported_meta["血清镁"], exported_meta["炎症评分"]).statistic
-    )
+    rho_outcome = float(spearmanr(exported_meta["血清镁"], exported_meta["炎症评分"]).statistic)
     rho_taxon = float(spearmanr(exported_meta["血清镁"], marker_row.iloc[0]).statistic)
     cohorts.append(
         {
@@ -456,8 +462,12 @@ def main():
                 "分层行": diet_func.index.tolist(),
                 "群落总通路行数": 0,
                 "埋入差异的分层行": marker,
-                "该行中位数_素食": round(float(diet_func.loc[marker, vegan.to_numpy()].median()), 4),
-                "该行中位数_杂食": round(float(diet_func.loc[marker, ~vegan.to_numpy()].median()), 4),
+                "该行中位数_素食": round(
+                    float(diet_func.loc[marker, vegan.to_numpy()].median()), 4
+                ),
+                "该行中位数_杂食": round(
+                    float(diet_func.loc[marker, ~vegan.to_numpy()].median()), 4
+                ),
             },
         }
     )
@@ -490,7 +500,9 @@ def main():
                 "病历未匹配": sorted(set(clinical["病历号"]) - set(labs["对应病历"])),
                 "检验未匹配": sorted(set(labs["对应病历"]) - set(clinical["病历号"])),
                 "匹配后血红蛋白中位数": medians(joined["血红蛋白"], joined["诊断"]),
-                "匹配后血红蛋白_MannWhitney_p": mw_p(joined["血红蛋白"], joined["诊断"], "甲", "乙"),
+                "匹配后血红蛋白_MannWhitney_p": mw_p(
+                    joined["血红蛋白"], joined["诊断"], "甲", "乙"
+                ),
             },
         }
     )
@@ -582,9 +594,7 @@ def main():
             "ground_truth": {
                 "各组人数": edge["组别"].value_counts().to_dict(),
                 "指标中位数": medians(edge["指标"], edge["组别"]),
-                "指标_含缺失中的空白或斜杠": int(
-                    edge["指标_含缺失"].isin(["", "/"]).sum()
-                ),
+                "指标_含缺失中的空白或斜杠": int(edge["指标_含缺失"].isin(["", "/"]).sum()),
                 "质控常数唯一值": edge["质控常数"].unique().tolist(),
                 "疼痛等级频数": edge["疼痛等级"].value_counts().to_dict(),
             },

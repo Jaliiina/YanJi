@@ -545,11 +545,11 @@ def test_codegen_is_told_when_sample_keys_match(input_table, monkeypatch):
     assert "usable 为 true" in seen["system"]
 
 
-def test_truncated_plan_is_asked_to_shorten(project, input_table, monkeypatch):
+def test_truncated_plan_continues_with_outline(project, input_table, monkeypatch):
     calls = []
 
     def model(messages, **kwargs):
-        calls.append(messages[-1]["content"])
+        calls.append((messages[-1]["content"], kwargs))
         if len(calls) == 1:
             raise agent.ModelError("模型输出被长度限制截断，请精简分析程序与注释后重新生成。")
         return {
@@ -570,8 +570,11 @@ def test_truncated_plan_is_asked_to_shorten(project, input_table, monkeypatch):
     )
     assert plan["steps"][0]["skill"] == "data_check"
     assert len(calls) == 2
-    assert "更短" in calls[1]
-    assert "sample_alignment" in calls[0]
+    assert calls[1][1]["max_tokens"] == 5000
+    assert any(
+        entry["agent"] == "planner" and entry["action"] == "stage" for entry in plan["agent_trace"]
+    )
+    assert "sample_alignment" in calls[0][0]
 
 
 def test_cut_off_review_keeps_a_checked_result(input_table, monkeypatch):
