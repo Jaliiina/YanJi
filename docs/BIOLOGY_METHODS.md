@@ -1,22 +1,24 @@
-# biology 方法迁移
+# 研究方法与结果复用
 
-参考：<https://github.com/Jaliiina/biology>，阅读版本 `1cdc64066a5a938326799f72faeef45905a3d4f2`。参考文件只保留在开发临时目录；平台没有导入或执行仓库中的硬编码脚本。
+本页说明当前研究工具实现。早期方法参考仓库为 [biology](https://github.com/Jaliiina/biology)，历史阅读版本 `1cdc64066a5a938326799f72faeef45905a3d4f2`；当前能力以本项目源码为准，不运行上游硬编码脚本。
 
-## 本轮能力
+## 分析能力
 
-- `join_tables`：按明确编号一对一连接表；输出 `joined` 与 `join_audit`，拒绝重复编号、多对多和普通表自动行号连接。
-- `baseline_table`：两组基线描述、缺失分母、Mann–Whitney/Welch、Fisher/适用的卡方与可选 BH；明确是未调整比较。参考 `0BaseTable.py` 的分析目的，未把其年龄调整模型冒充为已迁移。
-- `partial_correlation`：单指标对多个结局、数值和分类协变量、标准偏 Spearman/偏 Pearson。`1macro.py`、`3atec3_subitem.py` 中先线性残差再 Spearman 的旧方法须显式选择 `residual_spearman`，结果单独标记。
-- `adjusted_regression`：参考 `9taxa_clinic_p.py`、`11path_clinic.py`，增加可配置协变量、HC3/经典标准误、标准化效应、95% CI、完整模型结果和 BH；支持物种、通路或普通数值暴露。
-- `association_heatmap`：已有结果的带符号效应与显著性热图。参考 `10tax_clinic_pic.R`、`12path_clinic_pic.R`、`14taxa_path_pic.R`。
-- `effect_plot`：真实置信区间森林图；无置信区间可明确选择棒棒糖图。可为已有 LDA 结果绘图，不代表支持 LEfSe 计算。
-- `association_network`：参考 `15build_chain*.R`、`16*`，连接菌种→通路→表型的两组关联结果；保留边符号、效应种类、p/q 与来源。不同效应量的边宽不能做跨层定量比较；图形表示关联，不作中介或因果解释。
+| 工具 | 实现与边界 |
+| --- | --- |
+| `join_tables` | 按明确标识一对一连接，支持登记索引或指定键；输出 `joined/join_audit`，拒绝重复主键、多对多或虚构编号 |
+| `baseline_table` | 两组描述、有效分母与缺失；Mann–Whitney/Welch、Fisher/适用卡方、可选 BH；不作协变量调整 |
+| `partial_correlation` | 数值暴露与多个结局，支持数值/分类协变量；偏 Spearman / Pearson；旧 residual_spearman 需显式选择 |
+| `adjusted_regression` | 表格、物种或通路暴露对连续结局的 OLS；数值暴露及分类参考水平对比，HC3/经典标准误、CI 和多重校正 |
+| `association_heatmap` | 从实际结果绘制带符号效应和显著性，不补造统计量 |
+| `effect_plot` | 有 CI 的森林图，或明确选择 lollipop；可展示已有 LDA，不计算 LEfSe |
+| `association_network` | 用两份相邻层关联结果构造三层图，保留符号、效应、p/q 与来源 |
 
-所有能力均进入工具目录，可由用户选择字段或由智能体规划。推断方法需要确认独立观测；配对/重复测量不能直接套用。
+偏相关在当前变量对及协变量的完整观测上取秩和残差；数值回归标准化和 CI 需结合 `metric` 解释。分类暴露按参考水平报告对比，类别结局不能交给当前 OLS；共线、缺水平或完整观测不足会记录为不可估计。
 
-## 结果作为下一步输入
+## 上游结果输入
 
-方案步骤显式声明依赖与结果表，不依靠文件名猜测：
+步骤以 `depends_on` 和命名输出绑定结果，不根据文件名猜测：
 
 ```json
 {
@@ -27,32 +29,31 @@
 }
 ```
 
-- 分组筛选结果可通过 `inputs.candidates` 进入全样本回归；候选条件为真实特征及 `q <= alpha`。候选表的 `feature` 索引也可识别。
-- 合并表使用 `inputs.data`；三层网络使用 `inputs.left/right`。
-- 自定义分析程序使用 `results[alias]` 读取明确绑定的上游表，继续受隔离执行、输出约定、研究要求检查与模型审查约束。
-- 规划时检查已声明的产物、引用顺序及依赖；执行时检查项目归属、文件哈希和成功状态；缓存包含上游产物哈希。
-- 没有显著候选、没有交集、缺失 CI 或上游失败时明确停止该步骤，不更换目标或补造结果。
-- 复现包按步骤顺序重新传递结果，不需要 LLM 即可复跑已确认的程序。
+| 绑定 | 用途 |
+| --- | --- |
+| `inputs.data` | 合并表、关联表等主输入 |
+| `inputs.candidates` | 差异结果中的候选特征；全样本模型仍须绑定其实际观测 |
+| `inputs.left/right` | 三层关联图的两份相邻关系 |
+| `program.inputs` | 动态程序读取的原始 dataset ID，在 `tables` 中提供 |
+| `Step.inputs` → `results[alias]` | 动态程序显式读取上游结果表 |
 
-## 与旧脚本不同的处理
+仅传候选表不等于传入样本丰度；只有样本名单也不能代替观测矩阵。`cohort_from` 继承分析队列，和结果表输入是不同契约。需要在全样本回归时，不得误继承极端组队列。
 
-1. `/` 等缺失值不变成无症状或阴性；分类分母按实际有效值计算。
-2. CLR 在完整同层级成分上计算后再选候选，避免候选集改变变换分母；物种与菌株不重复相加。
-3. 通路默认要求真实群落总量。`stratified` 保留物种分层；`contribution_sum` 仅在明确选择时合计，并标为代理值。不会静默伪装 HUMAnN 群落总量。
-4. 默认 BH；可选全部模型或每结局一个检验族。不在展示 Top N 后重算 q。
-5. 每个模型保留有效样本数、排除数、协变量编码、不可估计原因与效应含义；不静默删除缺失协变量。
-6. 桑基图不以极小伪权重补零边、不自动平均互相冲突的重复关联。
+执行检查项目归属、成功状态、输出键及文件哈希。修复依据实际产物结构；生产者变更会使下游结果失效。复现包按同一绑定重新传递数据。
 
-## 尚未迁移
+## 统计口径
 
-仓库的 `4alpha_beta.R`、`5taxa_lefse.R`、`7path_lefse.R` 依赖 R 及相应分析包。平台已有 Alpha/Beta 多样性与探索性差异方法，但它们不等同 LEfSe、ANCOM-BC2 或 ALDEx2。当前无 R 执行器，不能声称已经完成这些方法或论文全分析的复现。
+- 空白、`/`、非法数值和缺失协变量不变成零或阴性；每模型保留排除与编码审计。
+- CLR 使用完整同层级成分和显式伪计数，然后选候选；不混合父子分类。
+- 通路默认使用真实群落总量；`stratified` 使用物种分层，显式 `contribution_sum` 标为贡献和代理值，不当作 HUMAnN 总量。
+- 研究模型默认 BH，检验家族可为全部模型或每结局；所有检验完成后才选择展示 Top N。
+- 同一图中 rho、beta、LDA 等效应不能混为同一含义，跨层边宽也不能直接作定量比较。
+- 没有显著候选、有效 CI 或共同边时保留原因，不放宽阈值和补造边。
 
-本轮没有实现校正二分类 Logistic、混合效应/重复测量模型、真正中介分析与多变量菌群差异算法；不能将 OLS 或网络图当成这些方法。
+这些工具主要针对独立观测，未实现注册 Logistic、重复测量/混合效应或真正中介模型。Alpha/Beta 与探索性差异不等同 LEfSe、ANCOM-BC2、ALDEx2；当前无 R 执行器。
 
-## 验证
+## 验证入口
 
-`tests/test_research_methods.py` 以独立 HC3 sandwich 公式、秩相关矩阵逆矩阵、BH 全家族结果核对统计值；验证真实后台执行的跨表合并→校正分析→森林图，及哈希篡改、候选表索引、CLR 顺序、缺失分母、通路口径与桑基边筛选。
+`tests/test_research_methods.py` 覆盖偏相关、HC3、BH、基线分母、CLR 顺序、候选表、跨表连接与结果绘图；`tests/test_join_alignment.py`、`test_cohort_alignment.py` 覆盖对齐与队列；`test_adaptive_analysis.py` 覆盖动态输入/输出和验收。
 
-`tests/test_adaptive_analysis.py` 增加 `results[alias]` 的真实 OS 隔离集成验收。需要 `YANJI_TEST_OS_SANDBOX=1` 在支持的宿主环境运行；应用不提供无隔离降级。
-
-完整回归命令见仓库根目录 README。方法口径变更后应同步更新对应测试，不把一次性真实数据跑通记录当作长期验收基线。
+真实 OS 隔离测试需 `YANJI_TEST_OS_SANDBOX=1`。接口替身和合成场景用于回归，不等于真实研究已通过方法学审核。运行命令见 [README](../README.md)。

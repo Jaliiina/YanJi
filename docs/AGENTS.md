@@ -1,40 +1,42 @@
-# 多智能体分工（规划器 6.0）
+# 多智能体分工与协调
 
-研迹把分析规划拆成可协调的角色。模型只做判断与生成；数字、门禁与执行保持确定性。编排器优先让智能体自行消解缺口，只有无法唯一推断的研究判断才问用户。
+当前规划记录使用 `planner_version=6.0`。角色由项目内 Python 编排模块协调，共享研究上下文；角色表不是独立部署服务列表。
 
-## 角色
+## 角色契约
 
-| 角色 | 模块 | 唯一产物 | 不做 |
-|------|------|----------|------|
-| Orchestrator | `agents/orchestrator.py` | 流程与上场顺序 | 选方法、写代码 |
-| Router | `agents/router.py` | 确定性方案 / 分布绑定 | 开放式研究设计 |
-| Planner | `agents/planner.py` | `AnalysisPlan`（无 code） | Python、执行 |
-| Gatekeeper | `agent.validate_plan` / `checks` | 结构与前提 Blocker | 替用户改问题 |
-| Resolver | `agents/resolver.py` | 唯一候选的自动写入 | 有歧义时替用户决策 |
-| Design Reviewer | `adaptive.review_design` | approved / feedback | 写代码、专家签核 |
-| Programmer | `adaptive.generate` | `program.code` | 改 method / 比较对象 |
-| Result Reviewer | `adaptive.review` | 逐项 requirement | 数学证明 |
-| Repairer | `graph_repair` + Planner repair | 修订 Plan（code 空） | 偷换研究问题 |
-| Clarifier | `clarify.finish` | 可回答卡片 | 另起问答通道 |
-| Writer | `agents/writer` / `writing_support` | 报告正文润色 / 文献轨迹 / 草稿 | 改分析数值 |
-| Executor | `worker` / `execute` | 运行产物 | 规划决策 |
+| 角色 | 实现入口 | 职责 |
+| --- | --- | --- |
+| Context | `project_context`、`research_context`、`sample_alignment` | 装配项目背景、科学主题、字段及对齐摘要 |
+| Orchestrator | `agents/orchestrator.py` | 决定角色顺序、自动消解与结束条件 |
+| Router | `agents/router.py`、`routing.py` | 窄确定性路径、分布绑定及 guided 工具 |
+| Planner | `agents/planner.py` | 生成无代码 `AnalysisPlan`，设计方法与数据流 |
+| Gatekeeper | `agent.validate_plan/checks` | 确定性结构、字段和统计前提检查 |
+| Resolver | `agents/resolver.py` | 只补充未指定且唯一的参数与设置 |
+| Design Reviewer | `adaptive.review_design` | 审核方法和目标忠实度，不作专家签核 |
+| Programmer | `adaptive.generate` | 按已确认 method / requirements / outputs 生成代码 |
+| Result Reviewer | `adaptive.review` | 对照实际产物审核逐项要求 |
+| Repairer | `graph_repair`、Planner repair | 保持研究问题修复方法方案或数据流 |
+| Clarifier | `clarify.finish`、`plan_inputs` | 生成可回答卡片、处理映射恢复和输入重绑定 |
+| Writer | `reports`、`report_writing`、`interpretation`、`writing_support`、`agents/writer` | 首稿、文献证据、章节草稿与兼容润色 |
+| Executor | `worker`、`execute`、`program_runner` | 队列、计算、隔离、缓存与产物 |
+
+后端入口相对 `src/yanji/`。Planner 不写 Python，Programmer 不修改研究对象和方法；模型不代替数值计算。
 
 ## 协调策略
 
-1. Agent / Recommend 模式默认走 Planner：依据统一研究上下文（`research_theme`、`project_context`、`input_schemas`、文件关联）编排数据流。Router 仅保留无研究歧义的窄捷径（点名样本、纯字段分布、用户明确改为描述性）；Guided 菜单模式仍可直接出固定技能栈。组间数值比较等开放问题不再由 Router 静默短路。
-2. 「还没想好，请推荐分析」使用 `mode=recommend`：由模型基于真实数据发现有价值且可执行的研究问题，禁止把系统/界面指令写成 `objective`。
-3. `objective` / `research_theme` 只承载科学主题；图表样式调整走展示重渲染接口，不重新规划。
-4. Planner 失败由自身有限重试；Design Review 不通过回 Planner。规划提示词只给抽象算子与契约，不绑定某个测试集案例。
-5. Gatekeeper 先检查方法与数据前提，Resolver 仅补全尚未指定且只有唯一候选的参数。用户已指定的字段或比较组无效时保留问题，不替换研究对象；不支持的协变量校正不能自动降级为未校正分析。
-6. 分布分析缺单位时默认「单位未知」，不阻断作图。
-7. 仍属 `REPLAN_CODES` 的软失败，由 Orchestrator 交给 Planner 修复，而不是立刻甩给用户长文本。
-8. 独立样本确认、多样本表歧义、等级顺序、点名样本选择等硬问题，才进入 Clarifier 卡片。
-9. 前提或澄清尚未解决时保留方法方案，不调用 Programmer；确认后再生成程序，并进行完整代码检查。执行入口始终要求程序与前提均通过检查。
-10. 规划输入提供原始表结构、字段语义候选及文件关联；项目字段画像采用与执行一致的一对一样本主键对齐规则。
-11. Writer 依据研究主题、实际结果与文献起草正文；失败时可保留主题种子，但不得交付套话模板。错误写入 `generation_details`，默认不向用户展示内部检索过程。
+1. Agent / Recommend 主要交给 Planner，以 `research_theme`、project context、输入结构和文件关联设计研究。Router 仅处理无研究歧义的窄路径；guided 菜单仍可直接使用固定工具。
+2. 推荐模式基于真实数据提出科学问题，操作文案不写入 objective。调整方案保留主题；展示参数更新走重渲染。
+3. 确定性检查先产生结构和前提问题，Resolver 迭代补全唯一候选；明确指定但无效的字段/组别不能被替换。
+4. 可修复的软失败反馈 Planner，必要歧义才形成澄清卡片；独立性、等级顺序、多输入范围和样本映射等需保留真实判断。
+5. 分布缺单位可保守标未知；不支持校正不能静默改未校正。
+6. 澄清未解决时保留方法方案并延后 Programmer；解决后生成代码并完整检查。
+7. 规划方案解析仅清理校验器识别的未知 null 字段，不放宽公开契约。
+8. 自动绑定以真实一对一样本主键和覆盖为依据；多候选、碰撞和不完整对齐不能猜测。
+9. 程序失败在原方法内有限修复；数据流修复读取实际产物，生产者变更时失效下游。
+10. Writer 从实际运行 dossier 撰写科学正文，首次报告即检索文献；失败保留状态和可用材料，不用模板日志充作完成正文。
 
-## 兼容
+## 接口与追溯
 
-- HTTP 与 `agent.create_plan` / `clarify` / `revise` 入口不变。
-- Skill、队列、沙箱与报告契约不变；`planner_version` 记为 `6.0`。
-- 方案记录可含 `agent_trace` / `agent_notes`，便于回看自动消解过程。
+HTTP 和 `agent.create_plan/clarify/revise` 入口保持稳定；计划记录 `agent_trace/agent_notes`。结构、数据、代码和结果仍受 Pydantic、注册表、系统隔离与产物契约约束。
+
+完整运行的 polish 转入报告重新生成，旧记录才走 `agents.writer` 兼容改写；章节证据草稿另存后由用户采用。当前报告部分数值及原文核对警告不阻断保存，不能把 Writer 检查当成科学结论保证。
