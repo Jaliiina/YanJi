@@ -1,4 +1,5 @@
 """Deleting a case never deletes another case's reused artifacts or input data."""
+
 import pytest
 
 from yanji import db
@@ -7,7 +8,14 @@ from yanji.config import runtime_root
 
 def make_run(pid, status="completed", plan=None):
     plan = plan or db.create("plan", pid, objective="test", steps=[])
-    return db.create("run", pid, plan_id=plan["id"], status=status, plan={"objective": "case", "steps": []}, results=[])
+    return db.create(
+        "run",
+        pid,
+        plan_id=plan["id"],
+        status=status,
+        plan={"objective": "case", "steps": []},
+        results=[],
+    )
 
 
 def test_delete_case_removes_owned_records_and_retains_inputs_and_reused_artifacts(client, project):
@@ -18,7 +26,9 @@ def test_delete_case_removes_owned_records_and_retains_inputs_and_reused_artifac
     file = runtime_root() / "shared.svg"
     file.write_text("shared chart")
     artifact = db.create("artifact", pid, storage="shared.svg")
-    db.update(kept["id"], results=[{"reused_from": run["id"], "artifacts": [{"id": artifact["id"]}]}])
+    db.update(
+        kept["id"], results=[{"reused_from": run["id"], "artifacts": [{"id": artifact["id"]}]}]
+    )
     report = db.create("report", pid, run_id=run["id"])
     event = db.create("event", pid, run_id=run["id"])
     cache = db.create("cache", pid, run_id=run["id"])
@@ -28,7 +38,13 @@ def test_delete_case_removes_owned_records_and_retains_inputs_and_reused_artifac
     for identifier in [run["id"], run["plan_id"], report["id"], event["id"], cache["id"]]:
         with pytest.raises(KeyError):
             db.get(identifier)
-    for identifier in [source["id"], kept["id"], kept["plan_id"], kept_report["id"], artifact["id"]]:
+    for identifier in [
+        source["id"],
+        kept["id"],
+        kept["plan_id"],
+        kept_report["id"],
+        artifact["id"],
+    ]:
         assert db.get(identifier)
     assert file.read_text() == "shared chart"
     assert client.get(f"/api/v1/projects/{pid}/runs/{run['id']}").status_code == 404

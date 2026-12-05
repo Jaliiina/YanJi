@@ -155,7 +155,9 @@ def purge_run(project_id, run_id):
             if record.kind in {"report", "event", "cache"} and record.data.get("run_id") == run_id:
                 database.delete(record)
         # A deleted case must not reappear as the latest proposed plan.
-        if plan_id and not any(r.kind == "run" and r.id != run_id and r.data.get("plan_id") == plan_id for r in records):
+        if plan_id and not any(
+            r.kind == "run" and r.id != run_id and r.data.get("plan_id") == plan_id for r in records
+        ):
             plan = database.get(Record, plan_id)
             if plan is not None and plan.kind == "plan" and plan.project_id == project_id:
                 database.delete(plan)
