@@ -38,6 +38,7 @@ PLANNER_SYSTEM = (
     "threshold_group 为低组≤阈值、高组>阈值。"
     "后续分析必须用 Step.cohort_from 引用 prepare_cohort 步骤 ID，并在 depends_on 中包含它；"
     "这样组间检验、组成、核心特征与可视化均使用同一派生队列，不能回到全样本或把分组目标偷换成连续相关。"
+    "若用户同时要求全样本连续关联和分位组比较，两支都要保留：连续支不得引用分位队列，分位支必须 cohort_from 指向该队列。"
     "group_feature_summary 按每组独立排名并作图；平均丰度 Top N 与显著富集列表不是同一结果。"
     "数据准备预览自动计算阈值和人数；独立样本资格未知由程序提问，不能擅自确认。"
     "现有算子无法准确表达、但数据和当前 Python 科学计算库能够完成时，使用 custom_analysis，不要仅因没有登记模板而说不能做。"
@@ -161,9 +162,121 @@ def _payload(state, repair_feedback=""):
     return body, project_context
 
 
+def _request_plan(state, messages, *, allow_stages):
+    """One complete plan. A length cutoff continues as an outline plus one call per heavy step."""
+    from .. import agent
+
+    try:
+        return agent.model_json(messages)
+    except agent.ModelError as exc:
+        if "截断" not in str(exc) or not allow_stages:
+            raise
+        state.log("planner", "stage", "完整方案被截断，改为分步生成")
+        return _draft_by_stages(state, messages)
+
+
+def _draft_by_stages(state, messages):
+    """Keep the research goal. First a short skeleton, then each custom program on its own call."""
+    from .. import agent
+
+    outline_ask = {
+        "role": "user",
+        "content": (
+            "上一次完整方案被长度截断。不要删掉用户要求的分支，也不要改研究目标。"
+            "这一次只返回骨架 JSON：objective、summary、clarifications、research_design、steps。"
+            "每个 step 只保留 id、skill、reason（40字以内）、depends_on、cohort_from、parameters。"
+            "不要写 program，不要写 Python。连续关联和分位比较如果用户都要，两支都留在 steps 里。"
+        ),
+    }
+    try:
+        outline = agent.model_json([*messages, outline_ask], max_tokens=5000)
+    except agent.ModelError as exc:
+        if "截断" not in str(exc):
+            raise
+        outline = agent.model_json(
+            [
+                *messages,
+                {
+                    "role": "user",
+                    "content": (
+                        "骨架仍然过长。只返回 JSON {\"steps\":[...]}，"
+                        "每步仅 id、skill、reason（20字以内）、depends_on、cohort_from。"
+                        "不要 parameters，不要 program。"
+                    ),
+                },
+            ],
+            max_tokens=2000,
+        )
+        outline.setdefault("objective", "")
+        outline.setdefault("summary", "")
+    if not isinstance(outline, dict):
+        raise agent.ModelError("分步生成没有返回方案。")
+    if not str(outline.get("objective") or "").strip():
+        outline["objective"] = "按用户问题分步生成的分析方案"
+    if not isinstance(outline.get("summary"), str):
+        outline["summary"] = ""
+    steps = outline.get("steps")
+    if not isinstance(steps, list) or not steps:
+        raise agent.ModelError("分步生成没有得到分析步骤。")
+    detailed = []
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        if step.get("skill") != "custom_analysis" or step.get("program"):
+            detailed.append(step)
+            continue
+        step = {**step, "program": _program_for_step(state, messages, outline, step)}
+        detailed.append(step)
+    outline["steps"] = detailed
+    state.log("planner", "stage", f"分步完成，{len(detailed)} 个步骤")
+    return outline
+
+
+def _program_for_step(state, messages, outline, step):
+    from .. import agent
+
+    brief = {
+        "objective": outline.get("objective") or "",
+        "step": {
+            key: step.get(key)
+            for key in ("id", "skill", "reason", "depends_on", "cohort_from", "parameters")
+        },
+    }
+    ask = (
+        "只补全这一个 custom_analysis 步骤，返回 JSON "
+        "{\"program\":{\"method\",\"inputs\",\"requirements\",\"outputs\",\"requires_independent\"}}。"
+        "code 不要写。method 不超过 300 字；requirements 最多 4 条，每条一句；"
+        "outputs 只写 name、kind、title、columns、min_rows。"
+        "inputs 只能填本次原始文件 ID。研究目标："
+        + json.dumps(brief, ensure_ascii=False)
+    )
+    try:
+        spec = agent.model_json([*messages, {"role": "user", "content": ask}], max_tokens=3000)
+    except agent.ModelError as exc:
+        if "截断" not in str(exc):
+            raise
+        state.log("planner", "stage", f"{step.get('id', '')} 的程序被截断，缩短后重写")
+        spec = agent.model_json(
+            [
+                *messages,
+                {
+                    "role": "user",
+                    "content": ask + " 上一次程序被截断。method 不超过 120 字，requirements 最多 2 条。",
+                },
+            ],
+            max_tokens=1500,
+        )
+    program = spec.get("program") if isinstance(spec, dict) else None
+    if not isinstance(program, dict):
+        raise agent.ModelError(f"步骤 {step.get('id', '')} 没有返回可执行的程序说明。")
+    program.pop("code", None)
+    return program
+
+
 def draft(state, repair_feedback=""):
     """Call the model and return (plan, raw_cards, project_context). Raises on failure."""
     from .. import agent
+    from ..adaptive import ProgramFailure
     from ..research_context import classify_intent, sanitize_plan_objective
     from ..skills.research_guidance import GUIDANCE
 
@@ -180,7 +293,7 @@ def draft(state, repair_feedback=""):
     body = None
     for attempt in range(3):
         try:
-            body = agent.model_json(messages)
+            body = _request_plan(state, messages, allow_stages=attempt == 0)
             raw_cards = body.pop("clarifications", None) if isinstance(body, dict) else None
             plan = parse_model_plan(body)
             if raw_cards and not plan.questions:
@@ -221,6 +334,10 @@ def draft(state, repair_feedback=""):
             plan.research_theme = theme
             if intent != "recommend":
                 _assert_association_focus(plan, state, project_context)
+                _assert_dual_branch(plan, state.request.message)
+            from ..sample_alignment import apply_unique_bindings
+
+            apply_unique_bindings(plan, state.datasets)
             if (
                 any(s.skill == "custom_analysis" for s in plan.steps)
                 or plan.research_design is not None
@@ -236,19 +353,33 @@ def draft(state, repair_feedback=""):
             if attempt == 2:
                 if "截断" in str(exc):
                     raise agent.ModelError(
-                        "方案过长被截断，缩短后仍未得到完整方案。请把问题拆成更少的步骤后重试。"
+                        "方案分步生成后仍被截断。请再试一次；系统会先写骨架，再按步骤补全。"
                     ) from None
                 raise
             if "截断" in str(exc):
                 retry = (
-                    "上次输出被长度截断，没有形成完整 JSON。请重新返回更短的完整方案："
-                    "不要写任何 Python，program.code 留空；每个 method 不超过 400 字；"
-                    "每步 requirements 最多 4 条且每条一句话；只保留回答该问题必需的步骤。错误："
+                    "分步生成后仍被长度截断。请返回更短但完整的 JSON，保留用户要求的全部分支："
+                    "不要写任何 Python，program.code 留空；每个 method 不超过 200 字；"
+                    "每步 requirements 最多 3 条且每条一句话。错误："
                     + str(exc)[:300]
                 )
             else:
                 retry = "上次方案未通过检查，请重新生成完整 JSON。错误：" + str(exc)[:500]
             messages.append({"role": "user", "content": retry})
+        except ProgramFailure as exc:
+            error = exc
+            state.log("design_reviewer", "rejected", str(exc)[:500])
+            if attempt == 2 and "plan" in locals() and plan is not None:
+                plan.questions = [str(exc)[:800]]
+                state.notes.append("design_rejected")
+                return plan, raw_cards, project_context
+            messages.append(
+                {
+                    "role": "user",
+                    "content": "设计审核未通过。请按反馈修正数据流，保留原研究目标，返回完整 JSON。反馈："
+                    + str(exc)[:2000],
+                }
+            )
         except ValueError as exc:
             error = exc
             state.log("planner", "rejected", str(exc))
@@ -309,6 +440,43 @@ def _field_mentioned(field, message: str) -> bool:
         if meaning and any(token in meaning.lower() for token in tokens):
             return True
     return False
+
+
+def _assert_dual_branch(plan, message):
+    """A continuous association and a quantile contrast are two branches, not one cohort."""
+    if plan.questions:
+        return
+    wants_quantile = re.search(r"四分位|分位数|分位点|quantile|percentile", message, re.I)
+    wants_link = re.search(r"关系|相关|关联|correlat|associat", message, re.I)
+    if not (wants_quantile and wants_link):
+        return
+    cohort_ids = {
+        step.id
+        for step in plan.steps
+        if step.skill == "prepare_cohort"
+        and any(item.op == "quantile_group" for item in step.parameters.preparation)
+    }
+    if not cohort_ids:
+        raise ValueError("同时要求连续关联和分位比较时，必须准备分位队列，不能只做其中一支。")
+    full_sample = [
+        step
+        for step in plan.steps
+        if step.skill
+        in {
+            "taxa_association",
+            "diversity_association",
+            "functional_association",
+            "table_correlation",
+            "partial_correlation",
+            "adjusted_regression",
+        }
+        and step.cohort_from not in cohort_ids
+        and not any(dep in cohort_ids for dep in step.depends_on)
+    ]
+    if not full_sample:
+        raise ValueError(
+            "连续关联必须使用分位队列以外的样本；分位比较是另一分支，不能只分析极端组。"
+        )
 
 
 def _assert_association_focus(plan, state, project_context):

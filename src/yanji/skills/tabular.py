@@ -624,6 +624,18 @@ def sankey(ctx):
     )
 
 
+def _box_whiskers(part):
+    """Same 1.5×IQR whiskers Matplotlib uses; points outside stay in the scatter series."""
+    q1 = float(part.quantile(0.25))
+    median = float(part.median())
+    q3 = float(part.quantile(0.75))
+    iqr = q3 - q1
+    inside = part[(part >= q1 - 1.5 * iqr) & (part <= q3 + 1.5 * iqr)]
+    low = float(inside.min()) if len(inside) else q1
+    high = float(inside.max()) if len(inside) else q3
+    return [low, q1, median, q3, high]
+
+
 def group_numeric_compare(ctx):
     """Compare one numeric column across levels of a categorical column."""
     d, frame = validate_tabular(
@@ -730,21 +742,18 @@ def group_numeric_compare(ctx):
     option = {
         "tooltip": {"trigger": "item"},
         "xAxis": {"type": "category", "data": names},
-        "yAxis": {"type": "value", "name": value_col},
+        "yAxis": {"type": "value", "name": value_col, "scale": True},
         "series": [
             {
                 "type": "boxplot",
+                "data": [_box_whiskers(part) for part in parts],
+            },
+            {
+                "type": "scatter",
                 "data": [
-                    [
-                        float(part.min()),
-                        float(part.quantile(0.25)),
-                        float(part.median()),
-                        float(part.quantile(0.75)),
-                        float(part.max()),
-                    ]
-                    for part in parts
+                    [index, float(value)] for index, part in enumerate(parts) for value in part
                 ],
-            }
+            },
         ],
     }
     ctx.chart(fig, "group_numeric_compare", f"{value_col} 组间比较", option)

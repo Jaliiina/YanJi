@@ -150,9 +150,16 @@ def analysis_frames(ctx):
     if not len(common):
         raise DataError("所选输入没有共同样本，请先核对标识映射。")
     x, y, meta = x.loc[common], y.loc[common], meta.loc[common]
-    # Transform the complete composition BEFORE selecting candidate taxa/pathways.
-    x = transformed(x, p.transform, p.pseudocount)
-    y = transformed(y, p.outcome_transform, p.pseudocount)
+    # Transform a complete composition before selecting taxa or pathways.
+    # Ordinary tables keep categories; numericizing them first turns labels into missing values.
+    if x_matrix:
+        x = transformed(x, p.transform, p.pseudocount)
+    elif p.transform != "none":
+        raise DataError("log1p/CLR 只用于丰度成分，不能作用到含类别字段的样本表。")
+    if y_matrix:
+        y = transformed(y, p.outcome_transform, p.pseudocount)
+    elif p.outcome_transform != "none":
+        raise DataError("结局的 log1p/CLR 只用于丰度矩阵。")
     predictors = fields(
         x,
         p.predictors or ([p.x or p.variable] if p.x or p.variable else []),
@@ -238,10 +245,206 @@ def correction(table, params):
     table["q"] = np.nan
     table["correction_family"] = "all" if params.correction_family == "all" else table.outcome
     for _, indices in table.groupby("correction_family", sort=False).groups.items():
-        valid = table.loc[indices, "p"].dropna()
+        block = table.loc[indices]
+        if "status" in block:
+            block = block.loc[block["status"].eq("estimated")]
+        valid = block["p"].dropna()
         if params.adjustment == "BH" and len(valid):
             table.loc[valid.index, "q"] = stats.false_discovery_control(valid.values, method="bh")
     return table
+
+
+def _clean_text(series):
+    return series.map(lambda v: np.nan if pd.isna(v) or str(v).strip() in MISSING else str(v).strip())
+
+
+def _is_categorical(series, role):
+    if role in {"categorical", "ordinal"}:
+        return True
+    if role in {"numeric", "identifier", "subject", "time"}:
+        return False
+    text = _clean_text(series)
+    numeric = pd.to_numeric(text, errors="coerce")
+    return bool(text.notna().any() and int(numeric.notna().sum()) < int(text.notna().sum()))
+
+
+def _separated_covariates(exposure, meta, covariates, categorical):
+    labels = _clean_text(exposure)
+    notes = []
+    for name in covariates:
+        if name in categorical:
+            continue
+        numeric = pd.to_numeric(meta[name], errors="coerce")
+        spans = []
+        for level, index in labels.groupby(labels).groups.items():
+            if pd.isna(level):
+                continue
+            values = numeric.loc[index].dropna()
+            if len(values):
+                spans.append((float(values.min()), float(values.max())))
+        spans.sort()
+        if len(spans) >= 2 and all(spans[i][1] < spans[i + 1][0] for i in range(len(spans) - 1)):
+            notes.append(str(name))
+    return notes
+
+
+def _blank_model(**extra):
+    return {
+        "n": 0,
+        "excluded": 0,
+        "controls": 0,
+        "coding": {},
+        "status": "not_estimable",
+        "reason": "",
+        "effect": np.nan,
+        "p": np.nan,
+        "contrast": "",
+        "reference": "",
+        "scale": "",
+        **extra,
+    }
+
+
+def _categorical_regressions(x, y, meta, p, name):
+    """One contrast per non-reference level. Indicators are not per-SD changes."""
+    labels = _clean_text(x)
+    outcome = pd.to_numeric(y, errors="coerce").replace([np.inf, -np.inf], np.nan)
+    observed = labels.dropna()
+    levels = sorted(observed.unique())
+    reference = (p.references or {}).get(name, levels[0] if levels else "")
+    exclusion = {
+        "missing_exposure": int(labels.isna().sum()),
+        "missing_outcome": int(outcome.isna().sum()),
+        "unparsed_exposure": 0,
+    }
+    if len(levels) < 2:
+        return [
+            _blank_model(
+                excluded=len(x),
+                reason="暴露不足两个水平，不能估计组间对比",
+                exclusion=exclusion,
+            )
+        ]
+    if reference not in levels:
+        return [
+            _blank_model(
+                excluded=len(x),
+                reason=f"暴露「{name}」的参考水平不存在",
+                exclusion=exclusion,
+            )
+        ]
+    if int(outcome.notna().sum()) == 0 and y.notna().any():
+        return [
+            _blank_model(
+                excluded=len(x),
+                reason="结局无法按连续数值解析，当前回归不能估计",
+                exclusion={**exclusion, "unparsed_outcome": int(y.notna().sum())},
+            )
+        ]
+    valid = labels.notna() & outcome.notna() & np.isfinite(outcome)
+    numeric_covars = (
+        meta[p.covariates].apply(lambda s: pd.to_numeric(s, errors="coerce"))
+        if p.covariates
+        else pd.DataFrame(index=meta.index)
+    )
+    for covar in p.covariates:
+        values = meta[covar]
+        is_cat = covar in p.categorical_covariates or (
+            numeric_covars[covar].notna().sum() == 0 and values.notna().any()
+        )
+        valid &= (
+            values.notna()
+            if is_cat
+            else numeric_covars[covar].notna() & np.isfinite(numeric_covars[covar])
+        )
+    labels, outcome, meta = labels.loc[valid], outcome.loc[valid], meta.loc[valid]
+    present = sorted(labels.unique())
+    if reference not in present or len(present) < 2:
+        return [
+            _blank_model(
+                n=len(labels),
+                excluded=int((~valid).sum()),
+                reason="完整观测后暴露不足两个水平",
+                exclusion=exclusion,
+            )
+        ]
+    controls, _, coding = design_covariates(
+        meta, p.covariates, p.categorical_covariates, p.references, rank_numeric=False
+    )
+    yv = outcome.to_numpy(dtype=float)
+    scale = "结局为原始尺度；系数为该水平相对参考水平的差值，不是每一标准差的变化"
+    if p.standardize:
+        yv = (yv - yv.mean()) / yv.std(ddof=1)
+        scale = "结局已按标准差缩放；暴露仍是水平指示变量，不能解释为暴露每变化一个标准差"
+    design = controls.copy()
+    contrast_levels = [level for level in present if level != reference]
+    for level in contrast_levels:
+        design[f"{name}={level}"] = labels.eq(level).astype(float).to_numpy()
+    n = len(labels)
+    info = {
+        "n": n,
+        "excluded": int((~valid).sum()),
+        "controls": controls.shape[1] - 1,
+        "coding": {
+            **coding,
+            name: {"kind": "categorical_exposure", "reference": reference, "levels": present},
+        },
+        "reference": reference,
+        "scale": scale,
+        "exclusion": exclusion,
+    }
+    if n <= design.shape[1] + 2 or pd.Series(yv).nunique() < 2:
+        return [
+            _blank_model(
+                **info,
+                reason="有效样本不足或结局没有变异",
+            )
+        ]
+    if np.linalg.matrix_rank(design.to_numpy(dtype=float)) != design.shape[1]:
+        return [_blank_model(**info, reason="暴露水平与协变量共线，模型秩不足")]
+    fit = (
+        sm.OLS(yv, design).fit(cov_type="HC3", use_t=False)
+        if p.standard_error == "HC3"
+        else sm.OLS(yv, design).fit()
+    )
+    rows = []
+    for level in contrast_levels:
+        column = f"{name}={level}"
+        estimate, value = float(fit.params[column]), float(fit.pvalues[column])
+        ci = fit.conf_int().loc[column]
+        rows.append(
+            {
+                **info,
+                "status": "estimated",
+                "reason": "",
+                "effect": estimate,
+                "p": value,
+                "ci_low": float(ci.iloc[0]),
+                "ci_high": float(ci.iloc[1]),
+                "df": float(fit.df_resid),
+                "metric": "outcome_sd_contrast" if p.standardize else "level_contrast_beta",
+                "contrast": level,
+                "standard_error": p.standard_error,
+            }
+        )
+    if len(contrast_levels) > 1:
+        names = [f"{name}={level}" for level in contrast_levels]
+        restriction = np.zeros((len(names), len(fit.params)))
+        for index, column in enumerate(names):
+            restriction[index, list(fit.params.index).index(column)] = 1
+        wald = fit.wald_test(restriction, scalar=True)
+        rows.append(
+            {
+                **info,
+                "status": "joint",
+                "reason": "各水平相对参考水平的联合检验",
+                "effect": np.nan,
+                "p": float(np.asarray(wald.pvalue).reshape(-1)[0]),
+                "metric": "joint_wald",
+                "contrast": "overall",
+            }
+        )
+    return rows
 
 
 def pair_model(x, y, meta, p, kind):
@@ -263,6 +466,8 @@ def pair_model(x, y, meta, p, kind):
             if is_cat
             else numeric_covars[covar].notna() & np.isfinite(numeric_covars[covar])
         )
+    x_available = int((x.notna() & np.isfinite(x)).sum())
+    y_available = int((y.notna() & np.isfinite(y)).sum())
     x, y, meta = x.loc[valid], y.loc[valid], meta.loc[valid]
     n = len(x)
     ranked = kind == "partial_correlation" and p.correlation_method == "spearman"
@@ -272,10 +477,18 @@ def pair_model(x, y, meta, p, kind):
     k = controls.shape[1] - 1
     info = {"n": n, "excluded": len(valid) - n, "controls": k, "coding": coding}
     if n <= k + 3 or x.nunique() < 2 or y.nunique() < 2:
+        if x_available == 0:
+            reason = "暴露没有可用数值"
+        elif y_available == 0:
+            reason = "结局没有可用数值"
+        elif x.nunique(dropna=True) < 2 or y.nunique(dropna=True) < 2:
+            reason = "暴露或结局没有变异"
+        else:
+            reason = "完整观测不足以估计当前模型"
         return {
             **info,
             "status": "not_estimable",
-            "reason": "有效样本不足或变量恒定",
+            "reason": reason,
             "effect": np.nan,
             "p": np.nan,
         }
@@ -376,34 +589,110 @@ def pair_model(x, y, meta, p, kind):
     }
 
 
+def field_roles(ctx):
+    roles = {}
+    for item in ctx.datasets:
+        for field in item.get("understanding", {}).get("fields", []) or []:
+            if field.get("name"):
+                roles[field["name"]] = field.get("role") or ""
+    return roles
+
+
+def exposure_models(x, y, meta, p, kind, name, role=None, outcome_role=None):
+    if kind == "adjusted_regression" and _is_categorical(x, role):
+        if _is_categorical(y, outcome_role):
+            return [
+                _blank_model(
+                    excluded=len(x),
+                    reason="结局是类别而不是连续数值，当前回归不能估计",
+                )
+            ]
+        return _categorical_regressions(x, y, meta, p, name)
+    if kind != "adjusted_regression" and _is_categorical(x, role):
+        return [
+            _blank_model(
+                excluded=len(x),
+                reason="分类暴露不能直接做连续相关，请改用回归并指定参考水平",
+            )
+        ]
+    numeric_x = pd.to_numeric(x, errors="coerce").replace([np.inf, -np.inf], np.nan)
+    numeric_y = pd.to_numeric(y, errors="coerce").replace([np.inf, -np.inf], np.nan)
+    if x.notna().any() and int(numeric_x.notna().sum()) == 0:
+        return [
+            _blank_model(
+                excluded=len(x),
+                reason="暴露无法按连续数值解析",
+                exclusion={"unparsed_exposure": int(x.notna().sum())},
+            )
+        ]
+    model = pair_model(numeric_x, numeric_y, meta, p, kind)
+    model.setdefault("contrast", "")
+    model.setdefault("reference", "")
+    model.setdefault("scale", model.get("metric", ""))
+    return [model]
+
+
 def associations(ctx, kind):
     from .analysis import result
 
     x, y, meta, _, _ = analysis_frames(ctx)
+    roles = field_roles(ctx)
     records, details = [], []
     scatter = None
+    separated = []
     for predictor in x:
+        if _is_categorical(x[predictor], roles.get(predictor)):
+            separated.extend(
+                f"「{name}」" for name in _separated_covariates(
+                    x[predictor], meta, ctx.params.covariates, ctx.params.categorical_covariates
+                )
+            )
         for outcome in y:
-            model = pair_model(x[predictor], y[outcome], meta, ctx.params, kind)
-            residual_x, residual_y = (
-                model.pop("residual_x", None),
-                model.pop("residual_y", None),
+            models = exposure_models(
+                x[predictor],
+                y[outcome],
+                meta,
+                ctx.params,
+                kind,
+                predictor,
+                roles.get(predictor),
+                roles.get(outcome),
             )
-            coding = model.pop("coding", {})
-            records.append({"predictor": predictor, "outcome": outcome, **model})
-            details.append(
-                {
-                    "predictor": predictor,
-                    "outcome": outcome,
-                    "n": model["n"],
-                    "excluded": model["excluded"],
-                    "covariate_coding": str(coding),
-                    "status": model["status"],
-                    "reason": model["reason"],
-                }
-            )
-            if scatter is None and residual_x is not None:
-                scatter = (predictor, outcome, residual_x, residual_y)
+            for model in models:
+                label = predictor
+                if model.get("contrast") and model.get("contrast") != "overall":
+                    label = f"{predictor}={model['contrast']} vs {model.get('reference', '')}"
+                elif model.get("contrast") == "overall":
+                    label = f"{predictor} overall"
+                residual_x, residual_y = (
+                    model.pop("residual_x", None),
+                    model.pop("residual_y", None),
+                )
+                coding = model.pop("coding", {})
+                records.append({"predictor": label, "outcome": outcome, **model})
+                details.append(
+                    {
+                        "predictor": label,
+                        "outcome": outcome,
+                        "n": model["n"],
+                        "excluded": model["excluded"],
+                        "covariate_coding": str(coding),
+                        "status": model["status"],
+                        "reason": model["reason"],
+                        "contrast": model.get("contrast", ""),
+                        "reference": model.get("reference", ""),
+                        "scale": model.get("scale", ""),
+                        "exclusion": str(model.get("exclusion", "")),
+                    }
+                )
+                if scatter is None and residual_x is not None:
+                    scatter = (label, outcome, residual_x, residual_y)
+    if separated:
+        ctx.warnings.append(
+            "协变量"
+            + "、".join(dict.fromkeys(separated))
+            + "在各暴露水平的取值范围不重叠，校正比较依赖模型形式和外推，不能解释为因果效应。"
+        )
     table = correction(pd.DataFrame(records), ctx.params)
     ctx.table(table, "associations", "全部关联模型与多重检验结果")
     ctx.table(pd.DataFrame(details), "analysis_audit", "每个模型的样本排除与协变量编码")
@@ -423,14 +712,22 @@ def associations(ctx, kind):
         )
         ctx.chart(fig, "adjusted_scatter", "首个可估计关联的残差散点图")
     tested = int(table.status.eq("estimated").sum())
+    joint = int(table.status.eq("joint").sum())
+    not_estimable = int(table.status.eq("not_estimable").sum())
     qsignificant = int(table.q.le(ctx.params.alpha).sum())
-    summary = f"请求 {len(table)} 个关联，实际估计 {tested} 个，{len(table) - tested} 个不可估计；BH q≤{ctx.params.alpha:g} 的结果 {qsignificant} 个。"
+    summary = (
+        f"请求 {len(table)} 个模型，实际估计 {tested} 个对比"
+        + (f"，另有 {joint} 个联合检验" if joint else "")
+        + f"，{not_estimable} 个不可估计；BH q≤{ctx.params.alpha:g} 的结果 {qsignificant} 个。"
+    )
     if ctx.params.adjustment == "none":
-        summary = f"请求 {len(table)} 个关联，实际估计 {tested} 个；未进行多重检验校正，不能把原始p值当作q值。"
+        summary = (
+            f"请求 {len(table)} 个模型，实际估计 {tested} 个；未进行多重检验校正，不能把原始p值当作q值。"
+        )
     metrics = {
         "requested_models": len(table),
         "tested": tested,
-        "not_estimable": len(table) - tested,
+        "not_estimable": not_estimable,
         "significant": qsignificant,
         "matched_samples": len(meta),
     }
@@ -444,6 +741,8 @@ def associations(ctx, kind):
         else f"OLS；{ctx.params.standard_error}标准误；标准化={ctx.params.standardize}；"
     )
     method += f"完整观测；协变量={ctx.params.covariates}；多重校正={ctx.params.adjustment}，家族={ctx.params.correction_family}。"
+    if any(row.get("metric") in {"level_contrast_beta", "outcome_sd_contrast"} for row in records):
+        method += "分类暴露按参考水平做成指示变量，系数不是暴露每变化一个标准差。"
     return result(ctx, kind, summary, method, metrics, [ctx.evidence("models", summary, metrics)])
 
 

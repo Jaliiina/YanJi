@@ -124,15 +124,16 @@ class Context:
     def find(self, kind, stratified=False):
         if kind == "functional":
             key = "stratified_rows" if stratified else "total_pathways"
-            found = next(
-                (d for d in self.datasets if d["data_type"] == kind and d["summary"].get(key, 0)),
-                None,
-            )
+            matches = [
+                d for d in self.datasets if d["data_type"] == kind and d["summary"].get(key, 0)
+            ]
         else:
-            found = next((d for d in self.datasets if d["data_type"] == kind), None)
-        if found is None:
+            matches = [d for d in self.datasets if d["data_type"] == kind]
+        if len(matches) > 1:
+            raise DataError("有多份同类型输入，请明确指定一份；系统不会默认取第一张。")
+        if not matches:
             raise DataError(f"缺少可用的 {kind} 数据。")
-        return found
+        return matches[0]
 
     def _rank_frame(self, frame):
         """Select or roll up MetaPhlAn rows to the requested taxonomic rank."""
@@ -164,7 +165,7 @@ class Context:
         )
         return rolled
 
-    def matrix(self, kind="taxonomy", stratified=False):
+    def matrix(self, kind="taxonomy", stratified=False, keep_empty=False):
         d = self.find(kind, stratified)
         f = self.prepared.frames[d["id"]].copy() if self.prepared is not None else load_frame(d)
         if kind == "taxonomy" and d["source"] == "metaphlan":
@@ -209,14 +210,18 @@ class Context:
         matrix = f.T.astype(float)
         if kind == "taxonomy":
             zero = matrix.sum(axis=1) <= 0
-            if zero.any():
+            if zero.any() and not keep_empty:
+                names = [str(index) for index in matrix.index[zero]]
                 self.warnings.append(
-                    f"{int(zero.sum())} 个全零样本在数值分析中不可计算，已在数据体检中保留其身份。"
+                    f"{len(names)} 个全零样本在数值分析中不可计算，已从本次计算排除并保留身份：{', '.join(names)}。"
                 )
-            matrix = matrix.loc[~zero]
-            if matrix.empty:
+                matrix = matrix.loc[~zero]
+            if matrix.empty or not keep_empty and matrix.sum(axis=1).le(0).all():
                 raise DataError("所选层级所有样本均为零，无法计算。")
-            matrix = matrix.div(matrix.sum(axis=1), axis=0)
+            totals = matrix.sum(axis=1)
+            positive = totals > 0
+            matrix = matrix.copy()
+            matrix.loc[positive] = matrix.loc[positive].div(totals.loc[positive], axis=0)
         return matrix
 
     def groups(
@@ -327,12 +332,12 @@ class Context:
         for suffix in ("png", "svg"):
             path = self.directory / f"{name}.{suffix}"
             figure.savefig(path, bbox_inches="tight", dpi=180)
-            self.artifact(path, suffix, title)
+            self.artifact(path, suffix, title, output_key=name)
         plt.close(figure)
         if option:
             path = self.directory / f"{name}.chart.json"
             path.write_text(json.dumps(clean_json(option), ensure_ascii=False), encoding="utf-8")
-            self.artifact(path, "chart", title)
+            self.artifact(path, "chart", title, output_key=name)
 
     @property
     def colors(self):

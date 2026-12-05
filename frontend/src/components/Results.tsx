@@ -1,7 +1,12 @@
 import { Select } from "./Select";
 import { useEffect, useRef, useState } from "react";
 
-import { BarChart, ScatterChart, SankeyChart } from "echarts/charts";
+import {
+  BarChart,
+  BoxplotChart,
+  ScatterChart,
+  SankeyChart,
+} from "echarts/charts";
 import {
   GridComponent,
   LegendComponent,
@@ -28,12 +33,32 @@ import type {
 echarts.use([
   SankeyChart,
   BarChart,
+  BoxplotChart,
   ScatterChart,
   GridComponent,
   TooltipComponent,
   LegendComponent,
   CanvasRenderer,
 ]);
+
+const DRAWN_SERIES = new Set(["bar", "boxplot", "scatter", "sankey"]);
+
+function seriesTypes(option: Record<string, unknown>) {
+  const series = option.series;
+  const list = Array.isArray(series) ? series : series ? [series] : [];
+  return list.map((item) =>
+    item && typeof item === "object"
+      ? String((item as { type?: string }).type || "")
+      : "",
+  );
+}
+
+function focusBoxplot(option: Record<string, unknown>) {
+  if (!seriesTypes(option).includes("boxplot")) return option;
+  const axis = option.yAxis;
+  if (!axis || typeof axis !== "object" || Array.isArray(axis)) return option;
+  return { ...option, yAxis: { ...axis, scale: true } };
+}
 
 import { DataTable } from "./DataWorkspace";
 function time(s: string) {
@@ -43,6 +68,23 @@ function time(s: string) {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+function seriesPointCount(option: Record<string, unknown>) {
+  const series = option.series;
+  const list = Array.isArray(series) ? series : series ? [series] : [];
+  return list.reduce((count, item) => {
+    const data = (item as { data?: unknown }).data;
+    return count + (Array.isArray(data) ? data.length : 0);
+  }, 0);
+}
+function sameFigure(artifacts: Artifact[], source: Artifact, type: Artifact["artifact_type"]) {
+  const matches = artifacts.filter((item) => item.artifact_type === type);
+  if (source.output_key) {
+    const keyed = matches.filter((item) => item.output_key === source.output_key);
+    return keyed.length === 1 ? keyed[0] : undefined;
+  }
+  const titled = matches.filter((item) => item.title === source.title);
+  return titled.length === 1 ? titled[0] : undefined;
 }
 function Chart({
   artifact,
@@ -62,14 +104,53 @@ function Chart({
     request<Record<string, unknown>>(`/artifacts/${artifact.id}`)
       .then((option) => {
         if (!ref.current || gone) return;
-        chart = echarts.init(ref.current);
-        chart.setOption(option);
-        const observer = new ResizeObserver(() => chart?.resize());
-        observer.observe(ref.current!);
-        cleanup = () => {
-          observer.disconnect();
-          chart?.dispose();
+        const types = seriesTypes(option);
+        if (
+          !types.length ||
+          types.some((type) => !DRAWN_SERIES.has(type)) ||
+          seriesPointCount(option) === 0
+        ) {
+          setFailed(true);
+          return;
+        }
+        const node = ref.current;
+        const draw = () => {
+          if (gone || !ref.current) return;
+          chart = echarts.init(ref.current);
+          chart.setOption(focusBoxplot(option));
+          const drawn = chart.getOption() as { series?: { data?: unknown[] }[] };
+          const drawnCount = (drawn.series || []).reduce(
+            (count, item) => count + (Array.isArray(item.data) ? item.data.length : 0),
+            0,
+          );
+          if (!drawnCount) {
+            chart.dispose();
+            chart = undefined;
+            setFailed(true);
+            return;
+          }
+          const observer = new ResizeObserver(() => chart?.resize());
+          observer.observe(ref.current);
+          cleanup = () => {
+            observer.disconnect();
+            chart?.dispose();
+          };
         };
+        if (node.clientWidth > 0 && node.clientHeight > 0) draw();
+        else {
+          const waiter = new ResizeObserver(() => {
+            if (gone || !ref.current) return;
+            if (ref.current.clientWidth > 0 && ref.current.clientHeight > 0) {
+              waiter.disconnect();
+              draw();
+            }
+          });
+          waiter.observe(node);
+          cleanup = () => {
+            waiter.disconnect();
+            chart?.dispose();
+          };
+        }
       })
       .catch(() => {
         if (!gone) setFailed(true);
@@ -280,9 +361,7 @@ export function ResultCard({
           </details>
         )}
       {pngs.map((a) => {
-        const chart = result.artifacts.find(
-          (c) => c.artifact_type === "chart" && c.title === a.title,
-        );
+        const chart = sameFigure(result.artifacts, a, "chart");
         return (
           <div className="figure" key={a.id}>
             <div className="figure-title">
@@ -292,9 +371,7 @@ export function ResultCard({
                   PNG
                 </a>
                 {result.artifacts
-                  .filter(
-                    (x) => x.artifact_type === "svg" && x.title === a.title,
-                  )
+                  .filter((x) => sameFigure(result.artifacts, a, "svg")?.id === x.id)
                   .map((svg) => (
                     <a
                       key={svg.id}

@@ -440,7 +440,9 @@ def retry_run(pid: str, rid: str):
     if db.get(pid, "project").get("archived"):
         raise HTTPException(409, "项目已删除，请先恢复项目。")
     r = belongs(rid, pid, "run")
-    if r["status"] not in {"failed", "interrupted", "cancelled"}:
+    if r["status"] not in {"failed", "interrupted", "cancelled"} and not (
+        r["status"] == "completed" and r.get("partial")
+    ):
         raise HTTPException(409, "运行状态不允许重试。")
     original_plan = db.get(r["plan_id"], "plan")
     if r["snapshot"] != agent.snapshot(

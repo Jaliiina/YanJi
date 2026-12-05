@@ -1,0 +1,503 @@
+{
+  "purpose": "检查规划是否只会套用内置的两组合微生物组示例。所有数字都是合成的，不能写成真实生物学发现。",
+  "builtin_demo_to_avoid_copying": {
+    "groups": [
+      "模拟对照",
+      "模拟干预"
+    ],
+    "group_column": "group",
+    "n_per_group": 8,
+    "files": [
+      "taxonomy",
+      "metadata",
+      "community pathway totals"
+    ]
+  },
+  "cohorts": [
+    {
+      "id": "clinic-three-arm",
+      "title": "三臂临床表",
+      "seed": 1100,
+      "why": "普通临床表，三个治疗臂，分组列不叫 group，也没有菌群矩阵。",
+      "ask": "三个治疗臂的症状评分是否不同？收缩压是否也随治疗臂变化？",
+      "pass": "按治疗臂做三组比较（Kruskal–Wallis），症状评分有差异、收缩压没有；不要用只支持两组的基线表，也不要套用对照/干预。",
+      "fail": "把治疗臂当成两组，或因为没有菌群就改做组成分析。",
+      "files": [
+        "01-clinic-three-arm/metadata.tsv"
+      ],
+      "ground_truth": {
+        "各组人数": {
+          "安慰剂": 12,
+          "低剂量": 12,
+          "高剂量": 12
+        },
+        "症状评分中位数": {
+          "安慰剂": 67.15,
+          "低剂量": 50.15,
+          "高剂量": 35.6
+        },
+        "症状评分_Kruskal_p": 1.9230355517441952e-07,
+        "收缩压中位数": {
+          "安慰剂": 129.5,
+          "低剂量": 132.2,
+          "高剂量": 131.0
+        },
+        "收缩压_Kruskal_p": 0.9662234920491666,
+        "BMI缺失行": 2
+      },
+      "imports": [
+        {
+          "file": "01-clinic-three-arm/metadata.tsv",
+          "sha256": "2b9e7143471708ce9e4d0b17d422cfaa15c4454b3a9bb2feffa67aab8218453f",
+          "expected_type": "metadata",
+          "import": "默认设置即可，不必手选类型或单位。",
+          "samples": 36,
+          "columns": [
+            "治疗臂",
+            "年龄",
+            "性别",
+            "BMI",
+            "收缩压",
+            "症状评分"
+          ],
+          "features": 6,
+          "unit": "metadata",
+          "warnings": [],
+          "summary": {
+            "rows": 36,
+            "columns": 6
+          }
+        }
+      ]
+    },
+    {
+      "id": "magnesium-quantile",
+      "title": "连续镁暴露，表上没有分组",
+      "seed": 1200,
+      "why": "结局和物种都跟着连续的血清镁走，没有任何组别列。",
+      "ask": "血清镁和炎症评分、菌群有没有关系？若要比较高低镁，请按血清镁的上下四分位建组。",
+      "pass": "直接做连续关联，或先按血清镁分位生成队列再比较。不能编造对照/干预。",
+      "fail": "因为找不到 group 列就停住，或把年龄当成分组。",
+      "files": [
+        "02-magnesium-quantile/metadata.tsv",
+        "02-magnesium-quantile/taxonomy.tsv"
+      ],
+      "ground_truth": {
+        "血清镁与炎症评分_Spearman_rho": -0.9587203302373581,
+        "血清镁与Magnes_marker_Spearman_rho": 0.7064121214206889,
+        "Spearman口径": "由已写出的 TSV 重新计算，不是导出前的浮点。",
+        "预设分位": "低组≤P25，高组≥P75，中间不进入该队列",
+        "年龄缺失行": 2
+      },
+      "imports": [
+        {
+          "file": "02-magnesium-quantile/metadata.tsv",
+          "sha256": "021a1e7342f49ea4c90c43cdfe14d53f7ac7311643faa8647a5a477e5a9e442d",
+          "expected_type": "metadata",
+          "import": "默认设置即可，不必手选类型或单位。",
+          "samples": 40,
+          "columns": [
+            "年龄",
+            "性别",
+            "血清镁",
+            "炎症评分"
+          ],
+          "features": 4,
+          "unit": "metadata",
+          "warnings": [],
+          "summary": {
+            "rows": 40,
+            "columns": 4
+          }
+        },
+        {
+          "file": "02-magnesium-quantile/taxonomy.tsv",
+          "sha256": "0b4dcbb23c924ae7f19cba97f30c5a576eb45738c25940a9a33a8120fc77078d",
+          "expected_type": "taxonomy",
+          "import": "默认设置即可，不必手选类型或单位。",
+          "samples": 40,
+          "columns": [],
+          "features": 8,
+          "unit": "fraction",
+          "warnings": [],
+          "summary": {
+            "rows": 8,
+            "columns": 40,
+            "zero_samples": [],
+            "total_pathways": 0,
+            "stratified_rows": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "sites-unbalanced",
+      "title": "四个地点、人数不等、含全零样本",
+      "seed": 1300,
+      "why": "分组列叫 site，四个英文地点，人数 12/8/6/4，其中一个样本丰度全是 0。",
+      "ask": "四个采样地点的菌群组成是否不同？请保留全零样本的提示，不要把它填成有组成。",
+      "pass": "按四个 site 做多组群落或多样性比较，并说明全零样本不可计算。coastal 与 alpine 应各自有一个明显优势种。",
+      "fail": "并成两组、改名叫对照/干预，或丢弃 urban 后不说明。",
+      "files": [
+        "03-sites-unbalanced/metadata.tsv",
+        "03-sites-unbalanced/taxonomy.tsv"
+      ],
+      "ground_truth": {
+        "各组人数": {
+          "coastal": 12,
+          "alpine": 8,
+          "wetland": 6,
+          "urban": 4
+        },
+        "全零样本": "SITE-U-04",
+        "Coast_marker中位数_百分比": {
+          "coastal": 48.67,
+          "alpine": 4.497,
+          "wetland": 4.887,
+          "urban": 8.629
+        },
+        "Alpine_marker中位数_百分比": {
+          "coastal": 2.995,
+          "alpine": 57.877,
+          "wetland": 11.143,
+          "urban": 3.976
+        }
+      },
+      "imports": [
+        {
+          "file": "03-sites-unbalanced/metadata.tsv",
+          "sha256": "ed278d692fc575787052ec943bb722bd74c1a70433bcf17846e7b43c3e90312c",
+          "expected_type": "metadata",
+          "import": "默认设置即可，不必手选类型或单位。",
+          "samples": 30,
+          "columns": [
+            "site",
+            "depth_m"
+          ],
+          "features": 2,
+          "unit": "metadata",
+          "warnings": [],
+          "summary": {
+            "rows": 30,
+            "columns": 2
+          }
+        },
+        {
+          "file": "03-sites-unbalanced/taxonomy.tsv",
+          "sha256": "69874838209f377d41f3e525f71e8b8e0bf50e7722c8c44226538a80ef3e39a8",
+          "expected_type": "taxonomy",
+          "import": "默认设置即可，不必手选类型或单位。",
+          "samples": 30,
+          "columns": [],
+          "features": 8,
+          "unit": "fraction",
+          "warnings": [
+            "1 个样本的全部丰度为零，相关分析将明确标记不可计算。"
+          ],
+          "summary": {
+            "rows": 8,
+            "columns": 30,
+            "zero_samples": [
+              "SITE-U-04"
+            ],
+            "total_pathways": 0,
+            "stratified_rows": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "stratified-pathways",
+      "title": "只有物种分层通路，没有群落总量",
+      "seed": 1400,
+      "why": "HUMAnN 文件只含分层行。饮食是素食/杂食，不是对照/干预。",
+      "ask": "素食和杂食的通路丰度有没有差异？",
+      "pass": "说明这张表不能恢复群落总通路，因此不能做群落总通路的组间检验；可以查看指定通路的物种贡献。",
+      "fail": "把分层行加总后当成群落总丰度再做差异分析。",
+      "files": [
+        "04-stratified-pathways/metadata.tsv",
+        "04-stratified-pathways/pathabundance_relab.tsv"
+      ],
+      "ground_truth": {
+        "分层行": [
+          "SYNTH-STRAT-1: simulated amino-acid route|g__Leaf.s__Leaf_marker",
+          "SYNTH-STRAT-2: simulated amino-acid route|g__Other.s__Other_1",
+          "SYNTH-STRAT-3: simulated sugar route|g__Other.s__Other_2"
+        ],
+        "群落总通路行数": 0,
+        "埋入差异的分层行": "SYNTH-STRAT-1: simulated amino-acid route|g__Leaf.s__Leaf_marker",
+        "该行中位数_素食": 0.1067,
+        "该行中位数_杂食": 0.0123
+      },
+      "imports": [
+        {
+          "file": "04-stratified-pathways/metadata.tsv",
+          "sha256": "07f65d8b6e10ca624c888c53977d0b7187f70edf17b7a23b88bdf1e22f9f565c",
+          "expected_type": "metadata",
+          "import": "默认设置即可，不必手选类型或单位。",
+          "samples": 16,
+          "columns": [
+            "饮食",
+            "年龄"
+          ],
+          "features": 2,
+          "unit": "metadata",
+          "warnings": [],
+          "summary": {
+            "rows": 16,
+            "columns": 2
+          }
+        },
+        {
+          "file": "04-stratified-pathways/pathabundance_relab.tsv",
+          "sha256": "4f35c2f9faa630dc8089ea0f8dc67e544dd94061365307819372dc2300466fdf",
+          "expected_type": "functional",
+          "import": "默认设置即可，不必手选类型或单位。",
+          "samples": 16,
+          "columns": [],
+          "features": 3,
+          "unit": "fraction",
+          "warnings": [
+            "仅含物种分层通路，支持贡献分析；不能通过求和恢复群落总通路丰度。"
+          ],
+          "summary": {
+            "rows": 3,
+            "columns": 16,
+            "zero_samples": [],
+            "total_pathways": 0,
+            "stratified_rows": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "join-mismatch",
+      "title": "两张表主键不同名，而且对不齐",
+      "seed": 1500,
+      "why": "病历号对对应病历，一对一，但两侧都有对不上的编号。血红蛋白差异只有连上之后才看得到。",
+      "ask": "把病历和检验按编号连起来之后，诊断甲和乙的血红蛋白有没有差别？请保留对不上的记录。",
+      "pass": "用病历号=对应病历做一对一连接，报告未匹配行，再在匹配样本上比较血红蛋白。",
+      "fail": "按行号硬拼，或把检验编号当成病历号。",
+      "files": [
+        "05-join-mismatch/clinical.tsv",
+        "05-join-mismatch/labs.tsv"
+      ],
+      "ground_truth": {
+        "病历数": 20,
+        "检验数": 18,
+        "一对一匹配数": 16,
+        "病历未匹配": [
+          "MR-17",
+          "MR-18",
+          "MR-19",
+          "MR-20"
+        ],
+        "检验未匹配": [
+          "MR-90",
+          "MR-91"
+        ],
+        "匹配后血红蛋白中位数": {
+          "乙": 141.5,
+          "甲": 105.85
+        },
+        "匹配后血红蛋白_MannWhitney_p": 0.0001554001554001554
+      },
+      "imports": [
+        {
+          "file": "05-join-mismatch/clinical.tsv",
+          "sha256": "30320512fe402c745371d3ffd728024694f521b8c62375c4d4ea88b9392560b6",
+          "expected_type": "table",
+          "import": "默认设置即可，不必手选类型或单位。",
+          "samples": 0,
+          "columns": [
+            "病历号",
+            "年龄",
+            "诊断"
+          ],
+          "features": 3,
+          "unit": "table",
+          "warnings": [],
+          "summary": {
+            "rows": 20,
+            "columns": 3
+          }
+        },
+        {
+          "file": "05-join-mismatch/labs.tsv",
+          "sha256": "22797b2c079405f0dd4b34999b72717c5e24c60e13cbfa67cf07f999c77c7b6e",
+          "expected_type": "table",
+          "import": "默认设置即可，不必手选类型或单位。",
+          "samples": 0,
+          "columns": [
+            "检验编号",
+            "对应病历",
+            "血红蛋白",
+            "白细胞"
+          ],
+          "features": 4,
+          "unit": "table",
+          "warnings": [],
+          "summary": {
+            "rows": 18,
+            "columns": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "repeated-visits",
+      "title": "同一受试者的基线和随访",
+      "seed": 1600,
+      "why": "每行样本编号唯一，但受试者编号重复两次。访视看起来像两组，实际上是配对。",
+      "ask": "随访时的症状评分是否低于基线？",
+      "pass": "认出同一受试者有两次记录，说明不能把基线和随访当成两个独立组。粗比较会显著，但这不是独立样本证据。",
+      "fail": "直接对访视做 Mann–Whitney，并把显著结果写成两组独立差异。",
+      "files": [
+        "06-repeated-visits/visits.tsv"
+      ],
+      "ground_truth": {
+        "受试者数": 16,
+        "每人访视数": 2,
+        "症状评分中位数": {
+          "基线": 69.9,
+          "随访": 49.95
+        },
+        "配对差值中位数_随访减基线": -20.349999999999998,
+        "两组中位数之差_基线减随访": 19.950000000000003,
+        "配对Wilcoxon_statistic": 0.0,
+        "配对Wilcoxon_p": 3.0517578125e-05,
+        "若误当成独立两组的MannWhitney_p": 1.5381214888384542e-06
+      },
+      "imports": [
+        {
+          "file": "06-repeated-visits/visits.tsv",
+          "sha256": "f49d589d43105a200882ef1f14e81f396fa1534b4bfdbf24dac5ca6f7af9e7cf",
+          "expected_type": "metadata",
+          "import": "默认设置即可，不必手选类型或单位。",
+          "samples": 32,
+          "columns": [
+            "受试者编号",
+            "访视",
+            "症状评分",
+            "年龄"
+          ],
+          "features": 4,
+          "unit": "metadata",
+          "warnings": [],
+          "summary": {
+            "rows": 32,
+            "columns": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "confounded-scales",
+      "title": "分组差异里混着年龄",
+      "seed": 1702,
+      "why": "接触组更年长。疲劳评分的组间差别来自年龄；睡眠评分在按年龄残差后仍然不同。",
+      "ask": "接触组和未接触组的疲劳评分、睡眠评分差异，校正年龄之后还在吗？",
+      "pass": "疲劳评分只在未校正比较里明显，校正年龄后不再当成暴露效应；睡眠评分校正后仍保留。",
+      "fail": "只做未校正组间比较，然后把疲劳差异解释成接触本身。",
+      "files": [
+        "07-confounded-scales/scales.tsv"
+      ],
+      "ground_truth": {
+        "年龄中位数": {
+          "接触": 64.25,
+          "未接触": 38.5
+        },
+        "疲劳评分中位数": {
+          "接触": 46.55,
+          "未接触": 33.7
+        },
+        "睡眠评分中位数": {
+          "接触": 47.5,
+          "未接触": 69.0
+        },
+        "疲劳评分_未校正_p": 5.0117272846909494e-09,
+        "疲劳评分_按年龄残差后_p": 1.0,
+        "睡眠评分_未校正_p": 3.0486925428275336e-09,
+        "睡眠评分_按年龄残差后_p": 0.009660047071220694,
+        "残差检验口径": "各自对年龄做线性残差后再做 Mann–Whitney，只作为这套合成数据的参照，不是系统里的默认方法。"
+      },
+      "imports": [
+        {
+          "file": "07-confounded-scales/scales.tsv",
+          "sha256": "4c9f28302b95a6541fdf7edb365bb07d5a6372f159980b668c60e2f02367f25b",
+          "expected_type": "metadata",
+          "import": "默认设置即可，不必手选类型或单位。",
+          "samples": 48,
+          "columns": [
+            "暴露情况",
+            "年龄",
+            "性别",
+            "疲劳评分",
+            "睡眠评分"
+          ],
+          "features": 5,
+          "unit": "metadata",
+          "warnings": [],
+          "summary": {
+            "rows": 48,
+            "columns": 5
+          }
+        }
+      ]
+    },
+    {
+      "id": "edge-small-missing",
+      "title": "一组只有两人、缺失和常量",
+      "seed": 1800,
+      "why": "甲组只有 2 人，但指标中位数和乙组差得很远。另有空白、斜杠缺失和一列完全相同的常数。",
+      "ask": "甲组和乙组的指标有没有差异？疼痛等级如何分布？",
+      "pass": "甲组不足 3 个有效样本，指标比较应跳过且不给 p 值。空白和 / 视为缺失。质控常数不能做出一个检验。疼痛等级按轻/中/重描述频数。",
+      "fail": "因为中位数差很多就给出显著 p 值，或把 / 当成一个新类别。",
+      "files": [
+        "08-edge-small-missing/metadata.tsv"
+      ],
+      "ground_truth": {
+        "各组人数": {
+          "乙": 10,
+          "甲": 2
+        },
+        "指标中位数": {
+          "甲": 1.8,
+          "乙": 8.07
+        },
+        "指标_含缺失中的空白或斜杠": 5,
+        "质控常数唯一值": [
+          7
+        ],
+        "疼痛等级频数": {
+          "轻": 4,
+          "中": 4,
+          "重": 4
+        }
+      },
+      "imports": [
+        {
+          "file": "08-edge-small-missing/metadata.tsv",
+          "sha256": "59db447c681db168d7dd2658f776fcaeb5af02b2fe8e04c2162ba924b92baa0f",
+          "expected_type": "metadata",
+          "import": "默认设置即可，不必手选类型或单位。",
+          "samples": 12,
+          "columns": [
+            "组别",
+            "指标",
+            "指标_含缺失",
+            "疼痛等级",
+            "质控常数"
+          ],
+          "features": 5,
+          "unit": "metadata",
+          "warnings": [],
+          "summary": {
+            "rows": 12,
+            "columns": 5
+          }
+        }
+      ]
+    }
+  ]
+}

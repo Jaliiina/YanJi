@@ -8,6 +8,7 @@ import builtins
 import hashlib
 import json
 import platform
+import re
 import shutil
 import subprocess
 import symtable
@@ -20,9 +21,10 @@ from .data import SAMPLE_COLUMNS, DataError, load_frame, special
 from .sample_alignment import (
     align_id_sets,
     harmonize_job_frames,
+    unique_sample_binding,
 )
 
-VERSION = "1.7.1"
+VERSION = "1.7.2"
 RUNTIME_GLOBALS = frozenset(
     {
         "tables",
@@ -70,6 +72,22 @@ FORBIDDEN = {
     "quit",
     "__import__",
 }
+
+
+_IDENTIFIER_GROUP = re.compile(
+    r"split\s*\(\s*['\"]-['\"]|从.{0,16}(?:编号|标识).{0,12}(?:前|提取|解析)"
+)
+
+
+def derives_groups_from_identifier(program):
+    """True when a program builds study groups by cutting sample identifiers."""
+    if program is None:
+        return False
+    text = " ".join(
+        [getattr(program, "method", "") or "", getattr(program, "code", "") or ""]
+        + [item.description for item in getattr(program, "requirements", []) or []]
+    )
+    return bool(_IDENTIFIER_GROUP.search(text))
 
 
 class ProgramFailure(DataError):
@@ -402,6 +420,7 @@ def generate(program, datasets, objective, feedback="", preparation=(), upstream
             "样本键使用表的登记索引（索引名可能是序号/编号/sample_id等）；不要把自动行号（行号）当样本编号。"
             "若 usable 对齐存在，按 rule 规范化后再连接，不能编造不存在的 sample_id 列。"
             "数值列可能是字符串，明确 pd.to_numeric(errors='coerce') 并报告排除，不得伪造、填造观测或检验结果。"
+            "合法的零效应、零统计量、全零丰度或浮点下溢不是填造；核对来源和缺失状态，不能因为结果为 0 就判定失败。"
             "丰度检出率按有效且非零观测数/队列样本数计算；零丰度与缺失不同，不能用notna比例代替检出率。"
             "上游结果在 results[alias] 中，是独立的DataFrame，不在tables里；必须引用约定alias，不能假装结果是原始数据。"
             "input_namespaces 是可访问字典的完整键清单；空字典不能回退到 list(tables.values())[0]。"
@@ -1089,6 +1108,9 @@ def review_design(plan, objective, datasets, study=None, confirmed_plan=None):
                 "usable 为 true 时，连接键应按 alignments 的 left_key/right_key=null 与 rule 对齐；"
                 "索引名是序号仍是合法样本主键。若方案编造不存在的 sample_id 列，应拒绝并要求按合同修正。"
                 "不要要求用户未指定的全样本数量；分位分组本来就排除中间样本。"
+                "resolved_inputs.exact 为 true 时，样本主键已经是索引且与矩阵列一一对应；"
+                "不得再要求用户补一个同名列，也不得把该绑定判为缺失。"
+                "用户同时要求连续关联和分位比较时，两支都要在，连续支不能改用极端组。"
                 "返回 JSON {approved:布尔, feedback:'不通过时给出具体缺失与修正要求'}。",
             },
             {
@@ -1099,6 +1121,7 @@ def review_design(plan, objective, datasets, study=None, confirmed_plan=None):
                         "plan": plan.model_dump(),
                         "inputs": schema_context(datasets),
                         "sample_alignment": align_datasets(datasets),
+                        "resolved_inputs": unique_sample_binding(datasets),
                         "preparation_preview": cohort_preview,
                         "confirmed_plan": confirmed_plan,
                     },

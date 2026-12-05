@@ -9,7 +9,7 @@ from pydantic import Field
 
 from .contracts import StrictModel
 
-WRITING_VERSION = 7
+WRITING_VERSION = 8
 
 
 class EvidencePoint(StrictModel):

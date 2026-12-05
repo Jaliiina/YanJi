@@ -37,6 +37,7 @@ export interface Artifact extends Entity {
   filename: string;
   title: string;
   sha256: string;
+  output_key?: string;
 }
 export interface Evidence {
   citation_number?: number;

@@ -339,25 +339,39 @@ def run_one(run):
             status=output["status"],
         )
     completed.sort(key=lambda r: next(j for j, s in enumerate(steps) if s["id"] == r["step_id"]))
-    failures = [r["failure"] for r in completed if r["status"] == "failed"]
+    failures = [r["failure"] for r in completed if r["status"] == "failed" and r.get("failure")]
+    skipped = [r for r in completed if r["status"] != "success"]
+    report_steps = [s for s in steps if s["skill"] == "report"]
+    report_done = any(r.get("skill") == "report" and r["status"] == "success" for r in completed)
+    success_count = sum(r["status"] == "success" for r in completed)
+    if failures:
+        status, message = "failed", "待修复步骤已记录，其他可执行步骤已完成。"
+        progress = round(success_count / len(steps) * 100)
+        error = f"{len(failures)} 个步骤尚未完成，已保留其他结果。修复后可从未完成处继续。"
+    elif skipped:
+        status = "completed"
+        progress = round(success_count / len(steps) * 100)
+        error = None
+        if report_steps and not report_done:
+            message = "部分步骤未执行或未能估计，研究报告未生成。"
+        else:
+            message = "分析已结束，但有步骤未能估计或未执行，不能视为研究目标已全部完成。"
+    else:
+        status, progress, error = "completed", 100, None
+        message = "分析和报告已完成。" if report_done else "分析已完成。"
+        if report_steps and not report_done:
+            message = "分析已完成，报告尚未生成。"
     db.update(
         run_id,
-        status="failed" if failures else "completed",
+        status=status,
         results=completed,
         failures=failures,
-        partial=any(r["status"] != "success" for r in completed),
-        progress=round(sum(r["status"] == "success" for r in completed) / len(steps) * 100)
-        if failures
-        else 100,
-        error=f"{len(failures)} 个步骤尚未完成，已保留其他结果。修复后可从未完成处继续。"
-        if failures
-        else None,
+        partial=bool(skipped),
+        progress=progress,
+        error=error,
+        completion="failed" if failures else "partial" if skipped else "complete",
     )
-    event(
-        run_id,
-        "failed" if failures else "completed",
-        "待修复步骤已记录，其他可执行步骤已完成。" if failures else "分析和报告已完成。",
-    )
+    event(run_id, "failed" if failures else "completed", message)
     # Input/schema failures cannot be fixed solely inside the consumer's code.
     # Escalate once to graph repair; manual retries can request a later repair.
     structural = any(

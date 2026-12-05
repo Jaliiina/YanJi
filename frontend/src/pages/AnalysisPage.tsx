@@ -320,10 +320,16 @@ export function AnalysisPage({
                 <strong>
                   {detail.reports.some((r) => r.run_id === currentRun.id)
                     ? "查看研究报告"
-                    : "生成完整研究报告"}
+                    : currentRun.partial
+                      ? "报告尚未生成"
+                      : "生成完整研究报告"}
                 </strong>
                 {!detail.reports.some((r) => r.run_id === currentRun.id) && (
-                  <p>生成研究主题、方案、图文结果与文献解读报告</p>
+                  <p>
+                    {currentRun.partial
+                      ? "有步骤未能估计或未执行，不能把本次分析视为已完成。"
+                      : "生成研究主题、方案、图文结果与文献解读报告"}
+                  </p>
                 )}
               </div>
               <ArrowUpRight size={20} />

@@ -313,6 +313,27 @@ def alpha_diversity(ctx):
     )
 
 
+def without_empty_compositions(ctx, matrix, groups=None):
+    """Drop all-zero samples from distance calculations and record who was affected."""
+    totals = matrix.sum(axis=1)
+    empty = [str(index) for index in matrix.index[totals.fillna(0).eq(0)]]
+    if not empty:
+        return matrix, groups
+    kept = matrix.loc[totals > 0]
+    note = f"{len(empty)} 个样本丰度全为零，已从距离计算中排除：{', '.join(empty)}。"
+    if groups is not None:
+        affected = groups.reindex(empty).dropna()
+        remain = groups.drop(index=[i for i in groups.index if str(i) in set(empty)], errors="ignore")
+        note += "受影响组：" + "、".join(f"{name} {int(count)} 个" for name, count in affected.value_counts().items())
+        note += "。排除后各组：" + "、".join(
+            f"{name} {int(count)} 个" for name, count in remain.value_counts().items()
+        ) + "。"
+        groups = groups.reindex(kept.index).dropna()
+        kept = kept.loc[groups.index]
+    ctx.warnings.append(note)
+    return kept, groups
+
+
 def distance_matrix(matrix):
     if len(matrix) < 3:
         raise DataError("距离排序至少需要 3 个有效样本。")
@@ -325,7 +346,7 @@ def distance_matrix(matrix):
 
 
 def beta_diversity(ctx):
-    matrix = ctx.matrix()
+    matrix, _ = without_empty_compositions(ctx, ctx.matrix(keep_empty=True))
     dm = distance_matrix(matrix)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -416,6 +437,12 @@ def grouped_matrix(ctx, kind="taxonomy", allow_multi=False):
 
 def alpha_comparison(ctx):
     matrix, groups, names = grouped_matrix(ctx, allow_multi=True)
+    totals = matrix.sum(axis=1)
+    empty = [str(index) for index in matrix.index[totals.fillna(0).eq(0)]]
+    if empty:
+        ctx.warnings.append(
+            f"{len(empty)} 个样本丰度全为零，其多样性不可计算：{', '.join(empty)}。"
+        )
     values = alpha_values(matrix)
     rows = []
     multi = len(names) > 2
@@ -488,7 +515,17 @@ def alpha_comparison(ctx):
 
 
 def community_comparison(ctx):
-    matrix, groups, names = grouped_matrix(ctx, allow_multi=True)
+    matrix = ctx.matrix(keep_empty=True)
+    groups = ctx.groups(matrix.index, required=True, allow_multi=True)
+    matrix = matrix.loc[groups.index]
+    chosen = [value for value in ctx.params.group_values if value]
+    if not chosen and ctx.params.group_a and ctx.params.group_b:
+        chosen = [ctx.params.group_a, ctx.params.group_b]
+    names = chosen or groups.unique().tolist()
+    matrix, groups = without_empty_compositions(ctx, matrix, groups)
+    names = [name for name in names if name in set(groups)]
+    if groups.nunique() < 2:
+        raise DataError("排除全零样本后不足两个组，不能做群落比较。")
     dm = distance_matrix(matrix)
     kwargs = {"permutations": ctx.params.permutations, "seed": ctx.params.seed}
     with warnings.catch_warnings(record=True) as caught:

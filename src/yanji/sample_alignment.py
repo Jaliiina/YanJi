@@ -118,6 +118,57 @@ def join_contracts(datasets):
     return {"tables": tables, "alignments": contracts, "rule": SAMPLE_KEY_RULE}
 
 
+def unique_sample_binding(datasets):
+    """Bind the only metadata index to the only matrix when sample ids match exactly."""
+    metas = [d for d in datasets if d.get("data_type") == "metadata"]
+    matrices = [d for d in datasets if d.get("data_type") in {"taxonomy", "functional"}]
+    if len(metas) != 1 or len(matrices) != 1:
+        return {
+            "exact": False,
+            "reason": "多份同类表或缺少可对齐的样本表与矩阵时，不能自动挑选。",
+        }
+    meta_ids, _, meta_frame = _table_identifiers(metas[0])
+    matrix_ids, _, _ = _table_identifiers(matrices[0])
+    matched = set(meta_ids) & set(matrix_ids)
+    return {
+        "exact": set(meta_ids) == set(matrix_ids) and len(meta_ids) == len(set(meta_ids)),
+        "metadata_id": metas[0]["id"],
+        "matrix_id": matrices[0]["id"],
+        "identifier": "index",
+        "index_name": meta_frame.index.name,
+        "matched": len(matched),
+        "metadata_only": len(set(meta_ids) - set(matrix_ids)),
+        "matrix_only": len(set(matrix_ids) - set(meta_ids)),
+        "duplicate_metadata_ids": len(meta_ids) != len(set(meta_ids)),
+    }
+
+
+def apply_unique_bindings(plan, datasets):
+    """Fill the single exact metadata/matrix link. Never guess among several candidates."""
+    binding = unique_sample_binding(datasets)
+    if not binding.get("exact"):
+        return binding
+    from .skills.registry import CATALOG
+
+    matrix_needs = {
+        "taxa_numeric",
+        "functional_numeric",
+        "taxonomy",
+        "groups",
+        "functional_total",
+        "functional_groups",
+        "functional_stratified",
+    }
+    meta_needs = matrix_needs | {"metadata_numeric", "metadata"}
+    for step in plan.steps:
+        requirement = CATALOG[step.skill].requires
+        if requirement in meta_needs and not step.parameters.metadata_id:
+            step.parameters.metadata_id = binding["metadata_id"]
+        if requirement in matrix_needs and not step.parameters.dataset_id:
+            step.parameters.dataset_id = binding["matrix_id"]
+    return binding
+
+
 def _index_label(frame, dataset=None):
     if frame.index.name is not None:
         return str(frame.index.name)

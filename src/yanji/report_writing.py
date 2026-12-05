@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, Overflow
 
 from .discussion import WRITING_VERSION
 
@@ -53,6 +53,10 @@ REPORT_SYSTEM = """你是资深科研作者，根据真实分析证据撰写可�
 - 不用间接证据支撑过强结论；没有充分依据时不臆测其他研究的方法学问题。
 - 结论强度与证据匹配；发现有限时如实呈现其实际价值，不过度解读。
 - 数字优先使用 dossier 的 findings、metrics、tables；允许合理四舍五入与比例换算。
+- synthetic 为 true 时必须写明数据是合成的，不得写成真实患者、临床试验或已确认的生物学发现。
+- 没有趋势或剂量反应检验时，不写剂量依赖、剂量反应或剂量趋势。
+- literature 为空时不写药理、生理机制、稳态缓冲或致病机制。
+- 不引入 dossier 中没有的单位。Wilcoxon 或符号秩结果不写成“统计上稳健”或“适用于任意分布”。
 
 六、图表与结构
 - 标题必须是科学主题，不能是操作指令或任务名。
@@ -280,6 +284,38 @@ def write_scientific_report(dossier, model_json, key_numbers=None):
     return None, last_error[:800]
 
 
+_DOSE_CLAIM = re.compile(r"剂量依赖|剂量反应|剂量趋势")
+_MECHANISM_CLAIM = re.compile(r"药理|生理机制|稳态缓冲|致病机制")
+_UNIT_CLAIM = re.compile(r"g/L|mg/dL|mmol/L|mmHg|μg/mL|µg/mL|ng/mL")
+_SYNTHETIC_AS_REAL = re.compile(r"患者|临床试验|真实生物学|临床发现")
+_WILCOXON_OVERCLAIM = re.compile(r"统计上稳健|任意分布")
+
+
+def _interpretation_violations(text, dossier):
+    """Reject claims the analysis evidence does not support. Legal zeros are not claims."""
+    problems = []
+    evidence = json.dumps(dossier, ensure_ascii=False)
+    if (
+        dossier.get("synthetic")
+        and _SYNTHETIC_AS_REAL.search(text)
+        and "合成" not in text
+    ):
+        problems.append("合成数据必须标明合成，不能写成真实患者、临床试验或已确认发现。")
+    if _DOSE_CLAIM.search(text) and not re.search(r"Jonckheere|趋势检验|trend", evidence, re.I):
+        problems.append("未做趋势或剂量反应检验，不能写剂量依赖或剂量反应。")
+    if _MECHANISM_CLAIM.search(text) and not dossier.get("literature"):
+        problems.append("没有文献证据时不能写药理、生理或致病机制。")
+    invented = []
+    for unit in _UNIT_CLAIM.findall(text):
+        if unit not in evidence and unit not in invented:
+            invented.append(unit)
+    if invented:
+        problems.append("单位未出现在分析证据中：" + "、".join(invented))
+    if re.search(r"Wilcoxon|符号秩", text) and _WILCOXON_OVERCLAIM.search(text):
+        problems.append("Wilcoxon 或符号秩结果不能写成统计上稳健或适用于任意分布。")
+    return problems
+
+
 def validate_report_draft(response, dossier, key_numbers=None):
     """Validate structure and literature authenticity. Numeric mismatches are warnings only."""
     if not isinstance(response, dict):
@@ -310,6 +346,9 @@ def validate_report_draft(response, dossier, key_numbers=None):
     missing = _unsupported_numbers(summary, allowed_numbers, number_contexts, section_id="summary")
     if missing:
         warnings.append("摘要出现分析证据中未直接出现的数值：" + missing)
+    blocked = _interpretation_violations(summary, dossier)
+    if blocked:
+        raise ValueError("摘要超出证据：" + "；".join(blocked))
     normalized = []
     seen = set()
     for section in sections:
@@ -336,6 +375,9 @@ def validate_report_draft(response, dossier, key_numbers=None):
         )
         if missing:
             warnings.append(f"章节{identity}出现分析证据中未直接出现的数值：" + missing)
+        blocked = _interpretation_violations(text, dossier)
+        if blocked:
+            raise ValueError(f"章节{identity}超出证据：" + "；".join(blocked))
         if not isinstance(artifact_ids, list) or set(artifact_ids) - allowed_artifacts:
             # Unknown figure refs: drop instead of killing the whole draft.
             artifact_ids = [aid for aid in artifact_ids if aid in allowed_artifacts]
@@ -451,10 +493,13 @@ def collect_key_numbers(dossier):
     extras = set()
     percents = [number for number, percent in allowed if percent]
     for number, percent in list(allowed):
-        if percent:
-            extras.add((number / Decimal(100), False))
-        else:
-            extras.add((number * Decimal(100), True))
+        try:
+            if percent:
+                extras.add((number / Decimal(100), False))
+            else:
+                extras.add((number * Decimal(100), True))
+        except (InvalidOperation, Overflow):
+            continue
     # Percentage-point gaps between two observed percents (e.g. 64.6% − 39.6% → 25).
     for i, left in enumerate(percents):
         for right in percents[i + 1 :]:

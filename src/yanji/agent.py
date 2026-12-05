@@ -241,6 +241,14 @@ def checks(plan, project_id, datasets=None, study=None, accepted=(), require_cod
             try:
                 if plan.questions and step.program and not step.program.code:
                     continue
+                from .adaptive import derives_groups_from_identifier
+
+                if derives_groups_from_identifier(step.program):
+                    block(
+                        "不能从样本编号或标识前缀构造研究分组。请提供真实的分组字段，或说明目前无法回答该分组问题。",
+                        "group_column_missing",
+                        step,
+                    )
                 validate_spec(
                     step.program,
                     datasets,

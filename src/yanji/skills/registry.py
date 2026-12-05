@@ -42,6 +42,7 @@ SPECS = [
         "协变量校正回归",
         "表格、物种或通路对多结局的OLS，HC3或经典标准误、可选CLR/log1p、标准化效应和95%CI；支持候选结果表输入，逐检验记录样本与家族BH。",
         "research",
+        version="1.1.0",
         outputs=("associations", "analysis_audit"),
     ),
     Spec(
@@ -108,7 +109,7 @@ SPECS = [
         "分组数值比较",
         "对样本表或普通表中的一个数值字段，按分类列分成两组或多组，做 Mann–Whitney 或 Kruskal–Wallis，并给出各组中位数与箱线图。不校正协变量。",
         "table",
-        version="1.0.0",
+        version="1.1.0",
     ),
     Spec(
         "sankey",
@@ -184,7 +185,7 @@ SPECS = [
         "Beta 多样性",
         "Bray–Curtis 距离与 PCoA，保留负特征值警告。",
         "taxonomy",
-        version="1.0.1",
+        version="1.0.2",
     ),
     Spec(
         "alpha_comparison",
@@ -198,7 +199,7 @@ SPECS = [
         "群落组间检验",
         "两组或多组 PERMANOVA 与 PERMDISP，固定随机种子。",
         "groups",
-        version="1.1.0",
+        version="1.1.1",
     ),
     Spec(
         "differential",
@@ -232,6 +233,7 @@ SPECS = [
         "研究报告",
         "把计算结果、图表、方法和局限汇总为可编辑报告。",
         "results",
+        version="1.1.0",
     ),
 ]
 # All reusable tables are explicit capabilities, not guessed file names.
@@ -247,7 +249,11 @@ SOURCE_OUTPUTS = {
     "beta_diversity": ("pcoa_coordinates",),
 }
 SPECS = [
-    replace(spec, outputs=SOURCE_OUTPUTS[spec.id], version="1.2.0")
+    replace(
+        spec,
+        outputs=SOURCE_OUTPUTS[spec.id],
+        version="1.2.1" if spec.id == "beta_diversity" else "1.2.0",
+    )
     if spec.id in SOURCE_OUTPUTS
     else spec
     for spec in SPECS
